@@ -200,11 +200,11 @@ func parseResponse(payload []byte, from *net.UDPAddr) (Device, bool) {
 		return Device{}, false
 	}
 
+	// A data_len beyond the packet is clamped to what arrived.
 	body := payload[4:]
-	if dataLen > len(body) {
-		dataLen = len(body)
+	if dataLen < len(body) {
+		body = body[:dataLen]
 	}
-	body = body[:dataLen]
 
 	d := Device{SourceIP: from.IP.String()}
 	for len(body) >= 3 {
