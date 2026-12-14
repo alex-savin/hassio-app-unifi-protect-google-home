@@ -15,6 +15,7 @@ Faster live view on Nest displays, a fix for camera streams that could stop work
 ### Security
 
 - **Stream links only work for their own protocol.** WebRTC signaling links (2 minutes), HLS links (1 hour) and MP4 tokens were all signed the same way. A token from an HLS link, which sits in the URL path and so ends up in reverse-proxy access logs, could open WebRTC sessions for an hour. Links issued before the upgrade stop working; Google fetches new ones on the next view.
+- **The add-on no longer asks for the Supervisor `manager` role.** The setup page only reads and writes its own options and restarts itself, which every add-on may do. The manager role also granted access to other add-ons' configuration, backups, and Core and Docker control, to a process exposed to the internet.
 
 ### Reliability
 
