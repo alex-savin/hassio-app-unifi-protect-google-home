@@ -10,6 +10,8 @@
 //	rtsps://<host>:7441/<rtspAlias>
 package unifi
 
+import "strings"
+
 // Camera is the minimal projection of a Protect camera we care about.
 type Camera struct {
 	ID         string
@@ -49,4 +51,25 @@ func (c Camera) BestRTSPChannel() *Channel {
 		}
 	}
 	return best
+}
+
+// RTSPChannel returns the channel to stream for the given quality:
+// "medium" or "low" pick the Protect channel of that name when RTSP is
+// enabled on it; "high", an empty quality, or a named channel without RTSP
+// fall back to BestRTSPChannel. Returns nil if no channel has RTSP enabled.
+//
+// Lower channels matter for Google displays: a Nest Hub (1024x600) or Hub
+// Max (1280x800) gains nothing from a 2K/4K feed, while its keyframes are
+// several times larger — slower to deliver over Wi-Fi and to decode, which
+// is what a viewer waits for before the first picture.
+func (c Camera) RTSPChannel(quality string) *Channel {
+	if q := strings.ToLower(strings.TrimSpace(quality)); q == "medium" || q == "low" {
+		for i := range c.Channels {
+			ch := &c.Channels[i]
+			if strings.EqualFold(ch.Name, q) && ch.IsRTSPEnabled && ch.RTSPAlias != "" {
+				return ch
+			}
+		}
+	}
+	return c.BestRTSPChannel()
 }

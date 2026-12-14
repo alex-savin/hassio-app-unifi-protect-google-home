@@ -19,9 +19,12 @@ ingress_port: 8100
 panel_icon: mdi:cctv
 panel_title: "UniFi Protect"
 # Supervisor API access is required so the setup UI can write add-on
-# options and trigger a restart after the user picks a controller.
+# options and trigger a restart after the user picks a controller. Those
+# are /addons/self/{info,options,restart}, which the Supervisor lets every
+# add-on call whatever its role, so no hassio_role is set: "manager" would
+# also hand this internet-facing process other add-ons' configuration,
+# backups and Core/Docker control.
 hassio_api: true
-hassio_role: manager
 # Container listens on 8099 internally; exposed on host port 8199 by default
 # to avoid colliding with other services. Adjust in the add-on's Network panel
 # if 8199 is busy. Reverse-proxy this host port behind your public HTTPS URL
@@ -52,6 +55,7 @@ options:
     log_level: "info"
     exposed_cameras: []
     ws_event_log: "interesting"
+    stream_quality: "high"
 schema:
   unifi:
     host: str
@@ -75,4 +79,5 @@ schema:
     exposed_cameras:
       - str?
     ws_event_log: "list(off|interesting|all)?"
+    stream_quality: "list(high|medium|low)?"
 image: "ghcr.io/alex-savin/unifi-protect-google-home"

@@ -41,6 +41,10 @@ type Camera struct {
 	// Plays counts PLAY requests served.
 	Plays atomic.Int32
 
+	// idrOnPlay makes the next frame a keyframe after every PLAY, the way
+	// an NVR starts a new RTSP client on a keyframe.
+	idrOnPlay atomic.Bool
+
 	server *gortsplib.Server
 	stream *gortsplib.ServerStream
 }
@@ -57,12 +61,20 @@ func (h *handler) OnSetup(*gortsplib.ServerHandlerOnSetupCtx) (*base.Response, *
 
 func (h *handler) OnPlay(*gortsplib.ServerHandlerOnPlayCtx) (*base.Response, error) {
 	h.cam.Plays.Add(1)
+	h.cam.idrOnPlay.Store(true)
 	return &base.Response{StatusCode: base.StatusOK}, nil
 }
 
 // Start launches a camera on a random loopback port and streams ~30 fps
 // H.264 (an IDR with in-band SPS/PPS every 15 frames) until the test ends.
 func Start(t *testing.T) *Camera {
+	t.Helper()
+	return StartGOP(t, 15)
+}
+
+// StartGOP is Start with an IDR every gop frames, plus one right after
+// each PLAY.
+func StartGOP(t *testing.T, gop int) *Camera {
 	t.Helper()
 	cam := &Camera{}
 	cam.server = &gortsplib.Server{
@@ -107,7 +119,7 @@ func Start(t *testing.T) *Camera {
 			case <-tick.C:
 			}
 			au := [][]byte{{0x41, 0x9a, byte(frame)}} // non-IDR slice
-			if frame%15 == 0 {
+			if frame%gop == 0 || cam.idrOnPlay.Swap(false) {
 				au = [][]byte{SPS, PPS, {0x65, 0x88, 0x84, byte(frame)}}
 			}
 			pkts, err := enc.Encode(au)

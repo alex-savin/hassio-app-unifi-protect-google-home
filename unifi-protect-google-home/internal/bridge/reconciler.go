@@ -33,6 +33,8 @@ type Reconciler struct {
 	hg          *ghome.HomeGraph
 	agentUserID string
 	verifyTLS   bool
+	// quality is the bridge.stream_quality channel preference.
+	quality string
 	// wsLogLevel is one of wsLogOff/wsLogInteresting/wsLogAll. Stored as
 	// int32 so the per-event hot path can read it without locks.
 	wsLogLevel atomic.Int32
@@ -58,6 +60,17 @@ func NewReconciler(uc *unifi.Client, reg *streams.Registry, src *CameraSource, h
 	}
 	r.wsLogLevel.Store(wsLogLevelFromString(wsEventLog))
 	return r
+}
+
+// streamLinger keeps a camera's upstream open this long after its last
+// WebRTC viewer leaves, so reopening a camera (or flipping between them on
+// a display) skips the RTSP connect and finds a keyframe cached.
+const streamLinger = 30 * time.Second
+
+// SetStreamQuality sets the Protect channel preference ("high", "medium",
+// "low"; see unifi.Camera.RTSPChannel). Call before the first Refresh.
+func (r *Reconciler) SetStreamQuality(q string) {
+	r.quality = q
 }
 
 // WSEventLog returns the current (hot-appliable) ws-event log verbosity.
@@ -397,7 +410,7 @@ func (r *Reconciler) Refresh(ctx context.Context) (string, error) {
 // changed.
 func (r *Reconciler) syncStream(cam unifi.Camera) bool {
 	cur, registered := r.src.rtspURL(cam.ID)
-	ch := cam.BestRTSPChannel()
+	ch := cam.RTSPChannel(r.quality)
 	if ch == nil {
 		if registered {
 			log.Printf("camera %s (%s): RTSP disabled, unregistering stream", cam.ID, cam.Name)
@@ -413,17 +426,21 @@ func (r *Reconciler) syncStream(cam unifi.Camera) bool {
 		return false
 	}
 	if registered && url == cur {
+		r.src.setChannel(cam.ID, *ch)
 		return false
 	}
 	// Sessions already holding the old Stream keep their reference and
 	// release it normally; new sessions pick up the replacement.
 	prod := rtsp.NewProducer(cam.ID, url, r.verifyTLS)
-	r.reg.Put(streams.NewStream(cam.ID, prod))
+	st := streams.NewStream(cam.ID, prod)
+	st.Linger = streamLinger
+	r.reg.Put(st)
 	r.src.setRTSPURL(cam.ID, url, r.verifyTLS)
+	r.src.setChannel(cam.ID, *ch)
 	if registered {
 		log.Printf("camera %s (%s): stream URL changed, re-registered", cam.ID, cam.Name)
 	} else {
-		log.Printf("registered camera %s (%s) %dx%d", cam.ID, cam.Name, ch.Width, ch.Height)
+		log.Printf("registered camera %s (%s) %s channel %dx%d", cam.ID, cam.Name, ch.Name, ch.Width, ch.Height)
 	}
 	return true
 }

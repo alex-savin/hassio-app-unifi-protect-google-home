@@ -97,10 +97,28 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// warmFor is how long a stream warmed by WarmStream stays up waiting for
+// the viewer's offer. Google posts the offer within a second or two of
+// fetching the stream URL; displays that fetch every camera's URL for a
+// grid but never open some of them release theirs after this.
+const warmFor = 15 * time.Second
+
+// WarmStream starts the camera's upstream in the background so that the
+// WebRTC offer Google is about to post finds it connected, with a keyframe
+// cached. No-op for unknown cameras.
+func (s *Server) WarmStream(camID string) {
+	if s.Registry == nil {
+		return
+	}
+	if st, ok := s.Registry.Get(camID); ok {
+		st.Warm(warmFor)
+	}
+}
+
 // SignalingURL builds a signed, short-lived URL Google will POST the SDP offer to.
 func (s *Server) SignalingURL(camID string) (string, error) {
 	exp := time.Now().Add(2 * time.Minute).Unix()
-	tok := s.signToken(camID, exp)
+	tok := s.signToken(purposeSignal, camID, exp)
 	return fmt.Sprintf("%s/webrtc/signal?cam=%s&exp=%d&t=%s",
 		strings.TrimRight(s.PublicBaseURL, "/"), camID, exp, tok), nil
 }
@@ -115,7 +133,7 @@ func (s *Server) SignalingURL(camID string) (string, error) {
 // it without any rewriting.
 func (s *Server) HLSURL(camID string) (string, error) {
 	exp := time.Now().Add(1 * time.Hour).Unix()
-	tok := s.signToken(camID, exp)
+	tok := s.signToken(purposeHLS, camID, exp)
 	return fmt.Sprintf("%s/hls/%s/%d/%s/index.m3u8",
 		strings.TrimRight(s.PublicBaseURL, "/"), camID, exp, tok), nil
 }
@@ -130,20 +148,31 @@ func (s *Server) HLSURL(camID string) (string, error) {
 // Token format: "<unix-exp>.<base64url-hmac(camID|exp)>".
 func (s *Server) ProgressiveMP4URL(camID string) (url string, token string, err error) {
 	exp := time.Now().Add(1 * time.Hour).Unix()
-	sig := s.signToken(camID, exp)
+	sig := s.signToken(purposeMP4, camID, exp)
 	url = fmt.Sprintf("%s/mp4/%s/stream.mp4",
 		strings.TrimRight(s.PublicBaseURL, "/"), camID)
 	token = fmt.Sprintf("%d.%s", exp, sig)
 	return url, token, nil
 }
 
-func (s *Server) signToken(camID string, exp int64) string {
+// Token purposes. Each protocol's tokens sign their purpose, so one
+// cannot be replayed against another: an hour-long HLS URL (whose token
+// sits in the path, and so in proxy access logs) or MP4 bearer token must
+// not open a WebRTC session, whose signaling URLs are meant to live two
+// minutes.
+const (
+	purposeSignal = "signal"
+	purposeHLS    = "hls"
+	purposeMP4    = "mp4"
+)
+
+func (s *Server) signToken(purpose, camID string, exp int64) string {
 	mac := hmac.New(sha256.New, s.StreamTokenSecret)
-	_, _ = fmt.Fprintf(mac, "%s|%d", camID, exp)
+	_, _ = fmt.Fprintf(mac, "%s|%s|%d", purpose, camID, exp)
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-func (s *Server) verifyToken(camID, expStr, tok string) error {
+func (s *Server) verifyToken(purpose, camID, expStr, tok string) error {
 	exp, err := strconv.ParseInt(expStr, 10, 64)
 	if err != nil {
 		return errors.New("bad exp")
@@ -151,7 +180,7 @@ func (s *Server) verifyToken(camID, expStr, tok string) error {
 	if time.Now().Unix() > exp {
 		return errors.New("token expired")
 	}
-	want := s.signToken(camID, exp)
+	want := s.signToken(purpose, camID, exp)
 	if !hmac.Equal([]byte(want), []byte(tok)) {
 		return errors.New("bad signature")
 	}
@@ -177,20 +206,26 @@ func (s *Server) signalHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	// Every rejection is logged: a display that asked for a stream
+	// (EXECUTE) and then shows nothing is otherwise impossible to tell
+	// apart from one that never posted its offer.
 	q := r.URL.Query()
 	camID := q.Get("cam")
-	if err := s.verifyToken(camID, q.Get("exp"), q.Get("t")); err != nil {
+	if err := s.verifyToken(purposeSignal, camID, q.Get("exp"), q.Get("t")); err != nil {
+		log.Printf("signaling: rejected offer for camera %q: %v", camID, err)
 		http.Error(w, "unauthorized: "+err.Error(), http.StatusUnauthorized)
 		return
 	}
 	stream, ok := s.Registry.Get(camID)
 	if !ok || (s.Allowed != nil && !s.Allowed(camID)) {
+		log.Printf("signaling: rejected offer for camera %s: no stream registered or camera not exposed", camID)
 		http.Error(w, "unknown camera", http.StatusNotFound)
 		return
 	}
 
 	var raw map[string]any
 	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+		log.Printf("signaling: rejected offer for camera %s: bad JSON: %v", camID, err)
 		http.Error(w, "bad offer", http.StatusBadRequest)
 		return
 	}
@@ -204,6 +239,7 @@ func (s *Server) signalHandler(w http.ResponseWriter, r *http.Request) {
 
 	_, answer, err := s.WebRTC.Negotiate(r.Context(), stream, wrtc.SignalingOffer{SDP: offerSDP, Type: "offer"})
 	if err != nil {
+		log.Printf("signaling: camera %s negotiate: %v", camID, err)
 		http.Error(w, "negotiate: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -286,7 +322,7 @@ func (s *Server) hlsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	camID, expStr, sig, rest := parts[0], parts[1], parts[2], parts[3]
-	if err := s.verifyToken(camID, expStr, sig); err != nil {
+	if err := s.verifyToken(purposeHLS, camID, expStr, sig); err != nil {
 		http.Error(w, "unauthorized: "+err.Error(), http.StatusUnauthorized)
 		return
 	}
@@ -330,7 +366,7 @@ func (s *Server) mp4Handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	expStr, sig := tok[:dot], tok[dot+1:]
-	if err := s.verifyToken(camID, expStr, sig); err != nil {
+	if err := s.verifyToken(purposeMP4, camID, expStr, sig); err != nil {
 		http.Error(w, "unauthorized: "+err.Error(), http.StatusUnauthorized)
 		return
 	}

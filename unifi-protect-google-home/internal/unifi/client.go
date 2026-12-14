@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -86,6 +87,12 @@ func New(cfg config.UniFi) *Client {
 // Host returns the controller host (without scheme).
 func (c *Client) Host() string { return c.cfg.Host }
 
+// ErrAuthRejected marks a login the controller refused (HTTP 401/403):
+// wrong credentials, as opposed to a controller that is unreachable or
+// still booting. Callers should not retry it in a loop — UniFi OS
+// throttles repeated failed logins by source IP.
+var ErrAuthRejected = errors.New("credentials rejected")
+
 // Login performs the UniFi OS login and captures session + CSRF tokens.
 func (c *Client) Login(ctx context.Context) error {
 	body, _ := json.Marshal(map[string]any{
@@ -108,6 +115,9 @@ func (c *Client) Login(ctx context.Context) error {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return fmt.Errorf("login: %w (status %d: %s)", ErrAuthRejected, resp.StatusCode, strings.TrimSpace(string(b)))
+		}
 		return fmt.Errorf("login: status %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
 	}
 
@@ -226,10 +236,14 @@ func (c *Client) StreamURL(_ Camera, ch Channel) (string, error) {
 	return fmt.Sprintf("rtsps://%s:7441/%s", host, ch.RTSPAlias), nil
 }
 
-// Snapshot fetches a JPEG snapshot for the camera.
-func (c *Client) Snapshot(ctx context.Context, camID string) ([]byte, error) {
-	resp, err := c.do(ctx, http.MethodGet,
-		fmt.Sprintf("/proxy/protect/api/cameras/%s/snapshot?ts=%d", camID, time.Now().UnixMilli()), nil)
+// Snapshot fetches a JPEG snapshot for the camera. A width > 0 asks
+// Protect to scale it down, which keeps thumbnails small.
+func (c *Client) Snapshot(ctx context.Context, camID string, width int) ([]byte, error) {
+	path := fmt.Sprintf("/proxy/protect/api/cameras/%s/snapshot?ts=%d", url.PathEscape(camID), time.Now().UnixMilli())
+	if width > 0 {
+		path += fmt.Sprintf("&w=%d", width)
+	}
+	resp, err := c.do(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -235,5 +236,34 @@ func TestClient_LoginBootstrapEvents(t *testing.T) {
 	}
 	if !strings.Contains(string(got[1].Fields["name"]), "Backyard") {
 		t.Fatalf("event[1] fields: %v", got[1].Fields)
+	}
+}
+
+// TestLoginErrorKinds: the startup retry loop must tell rejected
+// credentials (do not retry, UniFi OS throttles failed logins) from a
+// controller that is up but not ready (retry).
+func TestLoginErrorKinds(t *testing.T) {
+	for status, rejected := range map[int]bool{
+		http.StatusUnauthorized:       true,
+		http.StatusForbidden:          true,
+		http.StatusServiceUnavailable: false,
+		http.StatusBadGateway:         false,
+	} {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "nope", status)
+		}))
+		u, _ := url.Parse(srv.URL)
+		c := New(config.UniFi{Host: u.Host, Username: "x", Password: "y"})
+		c.http.Transport = &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
+		}
+		err := c.Login(context.Background())
+		srv.Close()
+		if err == nil {
+			t.Fatalf("status %d: login succeeded", status)
+		}
+		if got := errors.Is(err, ErrAuthRejected); got != rejected {
+			t.Errorf("status %d: errors.Is(ErrAuthRejected) = %v, want %v (%v)", status, got, rejected, err)
+		}
 	}
 }

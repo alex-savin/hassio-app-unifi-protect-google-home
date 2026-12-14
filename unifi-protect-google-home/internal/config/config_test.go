@@ -86,6 +86,28 @@ func TestLoadPartial_WSEventLogNormalization(t *testing.T) {
 	}
 }
 
+func TestLoadPartial_StreamQualityNormalization(t *testing.T) {
+	for in, want := range map[string]string{
+		"":       "high",
+		"high":   "high",
+		"medium": "medium",
+		"low":    "low",
+		"4k":     "high", // unknown values normalize to the default
+	} {
+		t.Run("stream_quality="+in, func(t *testing.T) {
+			c, err := LoadPartial(writeConfig(t, map[string]any{
+				"bridge": map[string]any{"stream_quality": in},
+			}))
+			if err != nil {
+				t.Fatalf("LoadPartial: %v", err)
+			}
+			if c.Bridge.StreamQuality != want {
+				t.Errorf("StreamQuality=%q, want %q", c.Bridge.StreamQuality, want)
+			}
+		})
+	}
+}
+
 func TestLoad_RequiredFields(t *testing.T) {
 	tests := []struct {
 		name    string

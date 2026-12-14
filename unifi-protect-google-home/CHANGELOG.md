@@ -1,3 +1,43 @@
+## 0.6.0
+
+Faster live view on Nest displays, a redesigned Web UI, a fix for camera streams that could stop working until the add-on was restarted, and working aarch64 images.
+
+### Streaming
+
+- **Live view starts without waiting for the camera's next keyframe.** A viewer could only start decoding at a keyframe, and the one Protect sends when the stream opens arrived before the display's WebRTC connection was ready, so pion dropped it. The display then waited up to a full keyframe interval of black screen. The bridge now keeps the frames since the last keyframe and sends them to a new viewer the moment its connection is up (and whenever it reports a lost picture), compressed so it lands on the live edge. Each viewer has its own track, so this never disturbs viewers already watching.
+- **Lost packets are now retransmitted.** The bridge never read the viewer's RTCP feedback, so retransmission requests (NACK) and keyframe requests (PLI) from Nest displays were ignored. A packet lost on Wi-Fi, often in the large first keyframe, meant waiting for the next keyframe, and mid-stream it meant smearing or a freeze.
+- **The camera stream is opened as soon as Google asks for it.** Google requests the stream URL a moment before the display sends its WebRTC offer; the RTSP connection to Protect now starts then, instead of inside the offer. It is held for 15 s, so displays that request every camera for a grid don't keep streams open.
+- **Streams stay open 30 s after the last viewer leaves**, so reopening a camera or switching between cameras skips the reconnect.
+- **New `bridge.stream_quality` option** (`high`, `medium`, `low`; default `high`, as before). Nest Hub and Hub Max screens are 1024×600 and 1280×800; `medium` (720p) gives them much smaller keyframes, which arrive and decode faster. Falls back to `high` if RTSP isn't enabled on that channel in Protect.
+- **ICE gathering is capped at 2 s.** If the STUN server is unreachable, the bridge answers with the candidates it already has instead of making each view wait for pion's STUN timeout.
+- **Startup is visible in the log.** Each view logs RTSP connect time, the time to the first keyframe after PLAY, when the answer was ready, the connection states, and when the viewer's first RTCP arrived. Rejected WebRTC offers are now logged too; before, a bad token, an unknown camera or malformed JSON failed silently.
+
+### Web UI
+
+- **A redesigned status page.** It opens with a summary of whether everything works, and lists each problem with how to fix it: a missing public URL or OAuth client, a service account from the wrong project, cameras with RTSP turned off (Google lists them but can't play them), offline cameras. It follows the system's light or dark theme and works on a phone.
+- **Cameras show a live thumbnail**, the resolution they stream at, and a switch for Google Home. Changes are collected in a save bar instead of a separate Save button, and saving with every camera unchecked is no longer possible: an empty list means "all cameras", so it used to share every one of them.
+- **The public URL is checked from the page.** It fetches `<public_base_url>/healthz` through your reverse proxy and certificate, and reports the reason when it fails.
+- **The values for the Google Home Developer Console** (fulfillment, authorization and token URLs, client ID) are listed with copy buttons.
+- **Connecting to Protect is a three-step wizard** with clearer errors (wrong password, unreachable console, certificate problems, cloud accounts). After saving, the page waits for the add-on to restart and reloads itself.
+- **The page explains why the bridge isn't running.** While the console is unreachable at startup it says so and keeps checking, instead of showing the first-run wizard to someone whose settings are fine. Rejected credentials, cloud accounts, and other missing options such as `public_base_url`, which the wizard cannot set, each get their own message.
+- **The Google account-linking page works on phones.** It had no mobile viewport, so the Google Home app showed it zoomed out. It now has a show-password button, a clear message when too many wrong passwords lock it, and headers that stop other sites from framing it.
+
+### Security
+
+- **Stream links only work for their own protocol.** WebRTC signaling links (2 minutes), HLS links (1 hour) and MP4 tokens were all signed the same way. A token from an HLS link, which sits in the URL path and so ends up in reverse-proxy access logs, could open WebRTC sessions for an hour. Links issued before the upgrade stop working; Google fetches new ones on the next view.
+- **The add-on no longer asks for the Supervisor `manager` role.** The setup page only reads and writes its own options and restarts itself, which every add-on may do. The manager role also granted access to other add-ons' configuration, backups, and Core and Docker control, to a process exposed to the internet.
+
+### Reliability
+
+- **The add-on no longer stops for good when UniFi Protect is unreachable at startup.** After a power cut Home Assistant is usually back well before a UDM or UNVR. The add-on used to exit, and the Supervisor halted it until someone restarted it by hand. It now retries with backoff (5 s up to 2 min). Rejected credentials are not retried, because UniFi OS throttles failed logins; the add-on stays up on its setup page instead, so they can be fixed from the Web UI.
+- **Fixed a deadlock that could leave a camera's WebRTC stream dead until the add-on restarted.** When the last viewer left while a video packet was being processed, stopping the RTSP session waited on that packet's handler, which in turn waited on the lock that stop was holding. Every later view of that camera then hung.
+
+### Build & project
+
+- **The aarch64 image actually contains an aarch64 binary.** The release workflow built both architectures on an x86 runner, and the Home Assistant builder builds for the runner's own platform, so the 0.5.0 aarch64 image was an amd64 build and could not run on Raspberry Pi, Home Assistant Green or Yellow. Releases now build each architecture on a native runner, as CI already did.
+- Updated Go dependencies: pion/webrtc 4.2.30, gortsplib 5.7.1, mediacommon 2.10.1, gohlslib 2.4.9, pion/rtp 1.10.6 and golang.org/x/*. CI now tests with the latest Go 1.27 patch, the same toolchain the image is built with; before, it tested with exactly Go 1.26.0.
+- CI: golangci-lint v2.16.0, and a govulncheck job that must pass before images are built.
+
 ## 0.5.0
 
 Security and reliability fixes from a follow-up code review, plus a migration of the RTSP client library and refreshed dependencies.

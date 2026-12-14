@@ -25,6 +25,7 @@ type fakeController struct {
 	rtspOn   bool
 	present  bool
 	gate     chan struct{}
+	snapReqs []string // request URIs of snapshot fetches
 	inFlight atomic.Int32
 	maxSeen  atomic.Int32
 	srv      *httptest.Server
@@ -54,6 +55,13 @@ func newFakeController(t *testing.T) *fakeController {
 			<-gate
 		}
 		_ = json.NewEncoder(w).Encode(body)
+	})
+	mux.HandleFunc("/proxy/protect/api/cameras/", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.snapReqs = append(f.snapReqs, r.URL.RequestURI())
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte("jpeg"))
 	})
 	f.srv = httptest.NewTLSServer(mux)
 	t.Cleanup(f.srv.Close)
