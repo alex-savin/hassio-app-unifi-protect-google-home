@@ -203,7 +203,8 @@ func parseResponse(payload []byte, from *net.UDPAddr) (Device, bool) {
 	// A data_len beyond the packet is clamped to what arrived.
 	body := payload[4:]
 	if dataLen < len(body) {
-		body = body[:dataLen]
+		// G602 false positive: dataLen is a uint16, so 0 <= dataLen < len(body).
+		body = body[:dataLen] //nolint:gosec
 	}
 
 	d := Device{SourceIP: from.IP.String()}
