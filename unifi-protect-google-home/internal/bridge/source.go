@@ -6,6 +6,7 @@ import (
 
 	"github.com/alex-savin/hassio-app-unifi-protect-google-home/internal/api"
 	"github.com/alex-savin/hassio-app-unifi-protect-google-home/internal/ghome"
+	"github.com/alex-savin/hassio-app-unifi-protect-google-home/internal/unifi"
 )
 
 // CameraSource is the ghome.Source implementation backed by an atomic
@@ -48,10 +49,12 @@ func NewCameraSource(exposed []string) *CameraSource {
 // user trimmed the list stops working immediately.
 var errCameraNotExposed = errors.New("camera is not exposed to google home")
 
-// rtspEntry is the per-camera info the HLS muxer needs to open upstream.
+// rtspEntry is the per-camera info the HLS muxer needs to open upstream,
+// plus the Protect channel it points at (for the status page).
 type rtspEntry struct {
 	URL       string
 	VerifyTLS bool
+	Channel   unifi.Channel
 }
 
 // SetSignaling wires the api.Server the per-camera URL helpers delegate to.
@@ -251,6 +254,38 @@ func (s *CameraSource) setRTSPURL(camID, url string, verifyTLS bool) {
 	}
 	s.rtspURLs[camID] = rtspEntry{URL: url, VerifyTLS: verifyTLS}
 	s.mu.Unlock()
+}
+
+// setChannel records which Protect channel a camera's registered stream
+// uses. No-op for a camera without a registered stream.
+func (s *CameraSource) setChannel(camID string, ch unifi.Channel) {
+	s.mu.Lock()
+	if e, ok := s.rtspURLs[camID]; ok {
+		e.Channel = ch
+		s.rtspURLs[camID] = e
+	}
+	s.mu.Unlock()
+}
+
+// streamChannel reports whether a camera has a registered stream and
+// which Protect channel it uses, regardless of the exposure allow-list.
+func (s *CameraSource) streamChannel(camID string) (unifi.Channel, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	e, ok := s.rtspURLs[camID]
+	return e.Channel, ok
+}
+
+// has reports whether camID is a camera from the latest bootstrap.
+func (s *CameraSource) has(camID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, c := range s.cameras {
+		if c.ID == camID {
+			return true
+		}
+	}
+	return false
 }
 
 // deleteRTSPURL forgets a camera's RTSP URL (camera removed or its RTSP

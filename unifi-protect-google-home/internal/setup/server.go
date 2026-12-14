@@ -10,13 +10,17 @@ package setup
 import (
 	"bytes"
 	"context"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,8 +29,21 @@ import (
 	"github.com/alex-savin/hassio-app-unifi-protect-google-home/internal/unifi"
 )
 
-//go:embed setup.html
-var indexHTML []byte
+// webFiles is the status page: index.html plus its stylesheet and script.
+// Everything is served from the binary, with relative URLs, so the page
+// works under the ingress path prefix and needs nothing from the internet.
+//
+//go:embed web
+var webFiles embed.FS
+
+const (
+	// snapshotTTL is how long a camera thumbnail is reused. Every open
+	// status page asks for each camera's thumbnail every 30 s; the cache
+	// keeps several open tabs from multiplying the load on Protect.
+	snapshotTTL = 10 * time.Second
+	// publicCheckTimeout bounds the public-URL reachability check.
+	publicCheckTimeout = 8 * time.Second
+)
 
 // Server hosts the ingress setup UI.
 type Server struct {
@@ -52,6 +69,22 @@ type Server struct {
 	// wsLogApplier hot-applies bridge.ws_event_log changes to the running
 	// reconciler. nil in setup-only mode.
 	wsLogApplier atomic.Value // holds wsLogApplierBox
+	// snapshots serves camera thumbnails. nil in setup-only mode.
+	snapshots atomic.Value // holds snapshotBox
+	// notice says why the bridge is in setup-only mode (see SetNotice).
+	notice atomic.Pointer[Notice]
+
+	snapMu    sync.Mutex
+	snapCache map[string]cachedSnapshot
+
+	// publicClient performs the public-URL check; nil means a default
+	// client. Tests override it.
+	publicClient *http.Client
+}
+
+type cachedSnapshot struct {
+	img []byte
+	at  time.Time
 }
 
 // SetStatus registers a live status provider. Safe to call concurrently
@@ -81,6 +114,24 @@ func (s *Server) SetWSLogApplier(a WSLogApplier) {
 	s.wsLogApplier.Store(wsLogApplierBox{a})
 }
 
+// SetSnapshots registers the camera-thumbnail source. Safe to call
+// concurrently with HTTP handlers.
+func (s *Server) SetSnapshots(p SnapshotProvider) {
+	if s == nil {
+		return
+	}
+	s.snapshots.Store(snapshotBox{p})
+}
+
+// SetNotice records why the bridge is not running yet. The status page
+// shows it while no StatusProvider is registered.
+func (s *Server) SetNotice(n Notice) {
+	if s == nil {
+		return
+	}
+	s.notice.Store(&n)
+}
+
 // statusBox lets us store a typed nil through atomic.Value without panic.
 type statusBox struct{ p StatusProvider }
 
@@ -89,6 +140,9 @@ type applierBox struct{ a CameraAllowlistApplier }
 
 // wsLogApplierBox boxes a WSLogApplier so atomic.Value can carry a typed nil.
 type wsLogApplierBox struct{ a WSLogApplier }
+
+// snapshotBox boxes a SnapshotProvider so atomic.Value can carry a typed nil.
+type snapshotBox struct{ p SnapshotProvider }
 
 func (s *Server) loadStatus() StatusProvider {
 	v, _ := s.status.Load().(statusBox)
@@ -103,6 +157,11 @@ func (s *Server) loadApplier() CameraAllowlistApplier {
 func (s *Server) loadWSLogApplier() WSLogApplier {
 	v, _ := s.wsLogApplier.Load().(wsLogApplierBox)
 	return v.a
+}
+
+func (s *Server) loadSnapshots() SnapshotProvider {
+	v, _ := s.snapshots.Load().(snapshotBox)
+	return v.p
 }
 
 // New returns a Server configured from the standard add-on environment.
@@ -124,14 +183,36 @@ func New() *Server {
 // Routes returns the http.Handler with all setup endpoints mounted.
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", s.indexHandler)
+	mux.Handle("/", staticHandler())
 	mux.HandleFunc("/api/status", s.statusHandler)
 	mux.HandleFunc("/api/discover", s.discoverHandler)
 	mux.HandleFunc("/api/validate", s.validateHandler)
 	mux.HandleFunc("/api/save", s.saveHandler)
 	mux.HandleFunc("/api/cameras", s.camerasHandler)
+	mux.HandleFunc("GET /api/cameras/{id}/snapshot", s.snapshotHandler)
+	mux.HandleFunc("GET /api/public-check", s.publicCheckHandler)
 	mux.HandleFunc("/api/log-settings", s.logSettingsHandler)
 	return mux
+}
+
+// staticHandler serves the embedded page. Assets are revalidated on every
+// load (they carry no version in their names), so an add-on update never
+// leaves a stale script running against a newer API.
+func staticHandler() http.Handler {
+	sub, err := fs.Sub(webFiles, "web")
+	if err != nil {
+		panic(err) // the embed directive guarantees the directory exists
+	}
+	files := http.FileServerFS(sub)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		files.ServeHTTP(w, r)
+	})
 }
 
 // statusHandler returns a JSON snapshot of the running bridge. When no
@@ -143,6 +224,7 @@ func (s *Server) statusHandler(w http.ResponseWriter, r *http.Request) {
 		snap = p.Status()
 	} else {
 		snap.SetupMode = true
+		snap.Notice = s.notice.Load()
 	}
 	// Best-effort: enrich with the add-on version from Supervisor. Failures
 	// here are non-fatal — the rest of the snapshot is still useful.
@@ -158,16 +240,6 @@ func (s *Server) statusHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, snap)
-}
-
-func (s *Server) indexHandler(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(indexHTML)
 }
 
 func (s *Server) discoverHandler(w http.ResponseWriter, r *http.Request) {
@@ -216,11 +288,11 @@ func probe(ctx context.Context, req validateRequest) validateResponse {
 		VerifyTLS: req.VerifyTLS,
 	})
 	if err := cli.Login(ctx); err != nil {
-		return validateResponse{Error: "login: " + err.Error()}
+		return validateResponse{Error: withPrefix("login", err)}
 	}
 	cams, _, err := cli.Bootstrap(ctx)
 	if err != nil {
-		return validateResponse{Error: "bootstrap: " + err.Error()}
+		return validateResponse{Error: withPrefix("bootstrap", err)}
 	}
 	v, mac := cli.NVRInfo()
 	resp := validateResponse{
@@ -235,6 +307,15 @@ func probe(ctx context.Context, req validateRequest) validateResponse {
 		resp.Error = "this is a Ubiquiti cloud (SSO) account; create a local UniFi OS admin user with at least Viewer access to Protect"
 	}
 	return resp
+}
+
+// withPrefix names the failing step, unless the error already does.
+func withPrefix(step string, err error) string {
+	msg := err.Error()
+	if strings.HasPrefix(msg, step+":") {
+		return msg
+	}
+	return step + ": " + msg
 }
 
 func (s *Server) validateHandler(w http.ResponseWriter, r *http.Request) {
@@ -465,6 +546,122 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// snapshotHandler serves a camera thumbnail as JPEG.
+func (s *Server) snapshotHandler(w http.ResponseWriter, r *http.Request) {
+	p := s.loadSnapshots()
+	if p == nil {
+		http.Error(w, "the bridge is not running", http.StatusServiceUnavailable)
+		return
+	}
+	img, err := s.snapshot(r.Context(), p, r.PathValue("id"))
+	switch {
+	case errors.Is(err, ErrUnknownCamera):
+		http.NotFound(w, r)
+		return
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "private, max-age=10")
+	_, _ = w.Write(img)
+}
+
+// snapshot returns a cached thumbnail younger than snapshotTTL, or fetches
+// a new one. Only successful fetches are cached, and only for IDs the
+// provider recognised, so the cache is bounded by the number of cameras.
+func (s *Server) snapshot(ctx context.Context, p SnapshotProvider, id string) ([]byte, error) {
+	s.snapMu.Lock()
+	c, ok := s.snapCache[id]
+	s.snapMu.Unlock()
+	if ok && time.Since(c.at) < snapshotTTL {
+		return c.img, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	img, err := p.CameraSnapshot(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	s.snapMu.Lock()
+	if s.snapCache == nil {
+		s.snapCache = map[string]cachedSnapshot{}
+	}
+	for k, v := range s.snapCache {
+		if now.Sub(v.at) >= snapshotTTL {
+			delete(s.snapCache, k)
+		}
+	}
+	s.snapCache[id] = cachedSnapshot{img: img, at: now}
+	s.snapMu.Unlock()
+	return img, nil
+}
+
+// publicCheckResponse is the body of GET /api/public-check.
+type publicCheckResponse struct {
+	OK        bool   `json:"ok"`
+	URL       string `json:"url,omitempty"`
+	Status    int    `json:"status,omitempty"`
+	LatencyMS int64  `json:"latency_ms,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// publicCheckHandler fetches <public_base_url>/healthz the way Google
+// would reach the bridge: through the user's DNS, reverse proxy and TLS
+// certificate. It runs from the Home Assistant host, so a router without
+// NAT loopback can fail it even when the URL works from the internet; the
+// page says so.
+func (s *Server) publicCheckHandler(w http.ResponseWriter, r *http.Request) {
+	var base string
+	if p := s.loadStatus(); p != nil {
+		base = p.Status().Bridge.PublicBaseURL
+	}
+	if base == "" {
+		writeJSON(w, http.StatusOK, publicCheckResponse{Error: "bridge.public_base_url is not set"})
+		return
+	}
+	target := strings.TrimRight(base, "/") + "/healthz"
+	out := publicCheckResponse{URL: target}
+
+	ctx, cancel := context.WithTimeout(r.Context(), publicCheckTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		out.Error = err.Error()
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	client := s.publicClient
+	if client == nil {
+		client = &http.Client{Timeout: publicCheckTimeout}
+	}
+	start := time.Now()
+	resp, err := client.Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err // drop the `Get "<url>":` prefix; the page shows the URL
+		}
+		out.Error = err.Error()
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64))
+	out.Status = resp.StatusCode
+	out.LatencyMS = time.Since(start).Milliseconds()
+	switch {
+	case resp.StatusCode != http.StatusOK:
+		out.Error = fmt.Sprintf("answered with HTTP %d", resp.StatusCode)
+	case strings.TrimSpace(string(body)) != "ok":
+		out.Error = "answered, but not as this bridge (check where the reverse proxy forwards to)"
+	default:
+		out.OK = true
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // ErrSupervisorUnavailable indicates the running process has no $SUPERVISOR_TOKEN.

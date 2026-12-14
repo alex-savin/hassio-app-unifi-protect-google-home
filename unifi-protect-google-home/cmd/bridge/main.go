@@ -64,8 +64,8 @@ func main() {
 // the add-on (see the s6 finish script) until someone restarted it by hand.
 // Rejected credentials are returned at once instead — retrying them would
 // get this host's IP throttled by UniFi OS. Returns nil without connecting
-// if ctx ends first.
-func connectProtect(ctx context.Context, uc *unifi.Client, rec *bridge.Reconciler) error {
+// if ctx ends first. onRetry, if set, is told about each failed attempt.
+func connectProtect(ctx context.Context, uc *unifi.Client, rec *bridge.Reconciler, onRetry func(error)) error {
 	const maxBackoff = 2 * time.Minute
 	backoff := 5 * time.Second
 	for {
@@ -80,6 +80,9 @@ func connectProtect(ctx context.Context, uc *unifi.Client, rec *bridge.Reconcile
 			return err
 		}
 		log.Printf("unifi: controller not reachable yet (%v); retrying in %s", err, backoff)
+		if onRetry != nil {
+			onRetry(err)
+		}
 		select {
 		case <-ctx.Done():
 			return nil
@@ -87,6 +90,17 @@ func connectProtect(ctx context.Context, uc *unifi.Client, rec *bridge.Reconcile
 		}
 		backoff = min(backoff*2, maxBackoff)
 	}
+}
+
+// configNotice explains a config.Load failure to the setup page: a missing
+// UniFi console or account gets the first-run wizard, anything else (say a
+// missing public_base_url, which the wizard cannot set) is shown as is.
+func configNotice(path string, err error) setup.Notice {
+	if c, perr := config.LoadPartial(path); perr == nil &&
+		(c.UniFi.Host == "" || c.UniFi.Username == "" || c.UniFi.Password == "") {
+		return setup.Notice{Kind: setup.NoticeUnconfigured}
+	}
+	return setup.Notice{Kind: setup.NoticeConfig, Detail: err.Error()}
 }
 
 // setupOnly keeps the add-on alive on the ingress setup UI alone, so a
@@ -138,6 +152,7 @@ func run() int {
 	cfg, err := config.Load(*optsPath)
 	if err != nil {
 		log.Printf("config: %v", err)
+		setupSrv.SetNotice(configNotice(*optsPath, err))
 		return setupOnly(ctx, setupSrv)
 	}
 
@@ -184,14 +199,20 @@ func run() int {
 	log.Printf("protect ws: event log level = %s", rec.WSEventLog())
 	log.Printf("stream quality: %s", cfg.Bridge.StreamQuality)
 
-	if err := connectProtect(ctx, uc, rec); err != nil {
+	setupSrv.SetNotice(setup.Notice{Kind: setup.NoticeConnecting, Host: cfg.UniFi.Host})
+	err = connectProtect(ctx, uc, rec, func(err error) {
+		setupSrv.SetNotice(setup.Notice{Kind: setup.NoticeConnecting, Host: cfg.UniFi.Host, Detail: err.Error()})
+	})
+	if err != nil {
 		log.Printf("unifi: %v", err)
+		setupSrv.SetNotice(setup.Notice{Kind: setup.NoticeAuth, Host: cfg.UniFi.Host, Detail: err.Error()})
 		return setupOnly(ctx, setupSrv)
 	}
 	if ctx.Err() != nil {
 		return 0
 	}
 	if uc.AuthUserCloudOnly() {
+		setupSrv.SetNotice(setup.Notice{Kind: setup.NoticeCloudAccount, Host: cfg.UniFi.Host})
 		log.Printf("unifi: the configured account is a Ubiquiti cloud (SSO) user; " +
 			"Protect rejects API access for cloud accounts. Create a local UniFi OS " +
 			"admin account at https://<controller>/users and reconfigure the add-on.")
@@ -220,7 +241,9 @@ func run() int {
 	// Expose live runtime state to the ingress setup UI so the side-panel
 	// page can render NVR info, the live camera list, and Google linkage.
 	if setupSrv != nil {
-		setupSrv.SetStatus(bridge.NewStatus(cfg, uc, src, fulfill, hg, rec, syncStatePath))
+		status := bridge.NewStatus(cfg, uc, src, fulfill, hg, rec, syncStatePath)
+		setupSrv.SetSnapshots(status)
+		setupSrv.SetStatus(status)
 		setupSrv.SetCameraApplier(bridge.NewCameraApplier(src, hg, cfg.Bridge.AgentUserID))
 		setupSrv.SetWSLogApplier(bridge.NewWSLogApplier(rec))
 	}

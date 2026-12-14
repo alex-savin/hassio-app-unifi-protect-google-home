@@ -1,6 +1,6 @@
 ## 0.6.0
 
-Faster live view on Nest displays, a fix for camera streams that could stop working until the add-on was restarted, and working aarch64 images.
+Faster live view on Nest displays, a redesigned Web UI, a fix for camera streams that could stop working until the add-on was restarted, and working aarch64 images.
 
 ### Streaming
 
@@ -11,6 +11,16 @@ Faster live view on Nest displays, a fix for camera streams that could stop work
 - **New `bridge.stream_quality` option** (`high`, `medium`, `low`; default `high`, as before). Nest Hub and Hub Max screens are 1024×600 and 1280×800; `medium` (720p) gives them much smaller keyframes, which arrive and decode faster. Falls back to `high` if RTSP isn't enabled on that channel in Protect.
 - **ICE gathering is capped at 2 s.** If the STUN server is unreachable, the bridge answers with the candidates it already has instead of making each view wait for pion's STUN timeout.
 - **Startup is visible in the log.** Each view logs RTSP connect time, the time to the first keyframe after PLAY, when the answer was ready, the connection states, and when the viewer's first RTCP arrived. Rejected WebRTC offers are now logged too; before, a bad token, an unknown camera or malformed JSON failed silently.
+
+### Web UI
+
+- **A redesigned status page.** It opens with a summary of whether everything works, and lists each problem with how to fix it: a missing public URL or OAuth client, a service account from the wrong project, cameras with RTSP turned off (Google lists them but can't play them), offline cameras. It follows the system's light or dark theme and works on a phone.
+- **Cameras show a live thumbnail**, the resolution they stream at, and a switch for Google Home. Changes are collected in a save bar instead of a separate Save button, and saving with every camera unchecked is no longer possible: an empty list means "all cameras", so it used to share every one of them.
+- **The public URL is checked from the page.** It fetches `<public_base_url>/healthz` through your reverse proxy and certificate, and reports the reason when it fails.
+- **The values for the Google Home Developer Console** (fulfillment, authorization and token URLs, client ID) are listed with copy buttons.
+- **Connecting to Protect is a three-step wizard** with clearer errors (wrong password, unreachable console, certificate problems, cloud accounts). After saving, the page waits for the add-on to restart and reloads itself.
+- **The page explains why the bridge isn't running.** While the console is unreachable at startup it says so and keeps checking, instead of showing the first-run wizard to someone whose settings are fine. Rejected credentials, cloud accounts, and other missing options such as `public_base_url`, which the wizard cannot set, each get their own message.
+- **The Google account-linking page works on phones.** It had no mobile viewport, so the Google Home app showed it zoomed out. It now has a show-password button, a clear message when too many wrong passwords lock it, and headers that stop other sites from framing it.
 
 ### Security
 

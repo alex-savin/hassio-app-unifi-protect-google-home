@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>UniFi Protect → Google Home</title>
+<link rel="stylesheet" href="./app.css">
+<script src="./app.js" defer></script>
+</head>
+<body>
+<div class="page">
+
+  <header class="header">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+        <defs>
+          <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#2d7ff9"/>
+            <stop offset="1" stop-color="#14b8a6"/>
+          </linearGradient>
+        </defs>
+        <rect width="40" height="40" rx="11" fill="url(#brandGrad)"/>
+        <rect x="8.5" y="13.5" width="16" height="13" rx="3.2" fill="#fff"/>
+        <path d="M24.5 18.2 31.5 14.5v11l-7-3.7z" fill="#fff"/>
+        <circle cx="16.5" cy="20" r="3.1" fill="url(#brandGrad)"/>
+      </svg>
+      <div>
+        <h1>UniFi Protect <span class="brand-arrow" aria-label="to">→</span> Google Home</h1>
+        <p class="brand-sub" id="brandSub">Camera bridge</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span class="updated" id="updated"></span>
+      <button type="button" class="icon-btn" id="refreshBtn" title="Refresh" aria-label="Refresh"><i data-icon="refresh"></i></button>
+    </div>
+  </header>
+
+  <div class="conn-lost" id="connLost" role="status" hidden>
+    <span class="spinner"></span>
+    <span>Can't reach the add-on. Retrying…</span>
+  </div>
+
+  <!-- First load -->
+  <div id="loading" class="loading" aria-busy="true" aria-label="Loading">
+    <div class="skeleton sk-hero"></div>
+    <div class="tiles">
+      <div class="skeleton sk-tile"></div><div class="skeleton sk-tile"></div>
+      <div class="skeleton sk-tile"></div><div class="skeleton sk-tile"></div>
+    </div>
+    <div class="skeleton sk-panel"></div>
+  </div>
+
+  <!-- Setup mode: the bridge is not running yet -->
+  <section id="setupView" class="setup-view" hidden>
+    <div class="setup-intro" id="setupIntro"></div>
+    <div class="setup-card" id="wizardInline"></div>
+  </section>
+
+  <!-- Normal mode -->
+  <div id="dashboard" class="stack" hidden>
+    <section class="health" id="health" aria-live="polite"></section>
+
+    <section class="tiles" id="tiles" aria-label="Connections"></section>
+
+    <section class="panel" id="camerasPanel" aria-labelledby="camerasTitle">
+      <div class="panel-head">
+        <div>
+          <h2 id="camerasTitle">Cameras</h2>
+          <p class="panel-sub">Choose which cameras appear in Google Home. Changes apply right away, without a restart.</p>
+        </div>
+        <label class="search" id="camSearchWrap" hidden>
+          <i data-icon="search"></i>
+          <input type="search" id="camSearch" placeholder="Search cameras" aria-label="Search cameras" autocomplete="off">
+        </label>
+      </div>
+      <div class="cam-toolbar">
+        <div class="chips" id="camFilters" role="group" aria-label="Filter cameras">
+          <button type="button" class="chip" data-filter="all" aria-pressed="true">All <span class="chip-count"></span></button>
+          <button type="button" class="chip" data-filter="shared" aria-pressed="false">In Google Home <span class="chip-count"></span></button>
+          <button type="button" class="chip" data-filter="hidden" aria-pressed="false">Hidden <span class="chip-count"></span></button>
+          <button type="button" class="chip" data-filter="offline" aria-pressed="false">Offline <span class="chip-count"></span></button>
+        </div>
+        <div class="bulk">
+          <button type="button" class="btn btn-text btn-sm" id="shareAllBtn">Share all</button>
+          <button type="button" class="btn btn-text btn-sm" id="hideAllBtn">Hide all</button>
+        </div>
+      </div>
+      <div class="cam-grid" id="camGrid"></div>
+      <div class="empty" id="camEmpty" hidden></div>
+    </section>
+
+    <div class="columns">
+      <section class="panel" aria-labelledby="settingsTitle">
+        <h2 id="settingsTitle">Settings</h2>
+
+        <div class="setting">
+          <div class="setting-text">
+            <h3>Stream quality</h3>
+            <p>Which Protect channel is sent to Google. <strong>Medium</strong> (720p) starts faster on Nest Hub displays.</p>
+            <p class="hint">Change it in the add-on's Configuration tab. It applies after a restart.</p>
+          </div>
+          <span class="value-pill" id="qualityValue">—</span>
+        </div>
+
+        <div class="setting">
+          <div class="setting-text">
+            <h3 id="wsLogTitle">Protect event log</h3>
+            <p>How much of Protect's live event stream goes to the add-on log. Applies immediately.</p>
+          </div>
+          <div class="segmented" id="wsLog" role="radiogroup" aria-labelledby="wsLogTitle">
+            <label><input type="radio" name="wslog" value="off"><span>Off</span></label>
+            <label><input type="radio" name="wslog" value="interesting"><span>Key events</span></label>
+            <label><input type="radio" name="wslog" value="all"><span>Everything</span></label>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="consoleTitle">
+        <h2 id="consoleTitle">Google Home Developer Console</h2>
+        <p class="panel-sub">The values for your cloud-to-cloud integration.</p>
+        <div id="consoleValues"></div>
+      </section>
+    </div>
+
+    <details class="panel details" id="techDetails">
+      <summary>
+        <h2>Technical details</h2>
+        <i data-icon="chevron"></i>
+      </summary>
+      <dl class="kv" id="techList"></dl>
+    </details>
+  </div>
+
+  <footer class="footer">
+    <a href="https://github.com/alex-savin/hassio-app-unifi-protect-google-home" target="_blank" rel="noopener noreferrer">Documentation</a>
+  </footer>
+</div>
+
+<!-- Connection wizard. It lives in the dialog; in setup mode app.js moves
+     it into the page instead. -->
+<dialog class="dialog" id="wizardDialog" aria-labelledby="wizardTitle">
+<div class="wizard" id="wizard">
+  <div class="wizard-head">
+    <div>
+      <h2 id="wizardTitle">Connect to UniFi Protect</h2>
+      <p class="wizard-sub">The bridge signs in to your console to find cameras and stream them.</p>
+    </div>
+    <button type="button" class="icon-btn" id="wizardClose" aria-label="Close"><i data-icon="close"></i></button>
+  </div>
+
+  <ol class="steps" id="steps">
+    <li data-step="1"><span class="step-dot">1</span><span class="step-name">Console</span></li>
+    <li data-step="2"><span class="step-dot">2</span><span class="step-name">Account</span></li>
+    <li data-step="3"><span class="step-dot">3</span><span class="step-name">Save</span></li>
+  </ol>
+
+  <form class="step" data-step="1" id="step1" novalidate>
+    <div class="scan">
+      <button type="button" class="btn btn-secondary" id="scanBtn"><i data-icon="radar"></i><span>Scan network</span></button>
+      <span class="scan-status" id="scanStatus" aria-live="polite"></span>
+    </div>
+    <div class="devices" id="devices" role="radiogroup" aria-label="Consoles found"></div>
+    <label class="field" id="hostField">
+      <span class="field-label">Console address</span>
+      <input class="input" id="host" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="192.168.1.1 or abc123.ui.direct">
+      <span class="field-hint">The IP address of your UniFi console or NVR, or its DirectConnect hostname.</span>
+      <span class="field-error" hidden></span>
+    </label>
+    <div class="step-actions">
+      <button type="submit" class="btn btn-primary">Continue</button>
+    </div>
+  </form>
+
+  <form class="step" data-step="2" id="step2" novalidate hidden>
+    <div class="callout">
+      <i data-icon="info"></i>
+      <p>Use a <strong>local</strong> UniFi OS account that can view Protect. Ubiquiti cloud (SSO) accounts can't use the Protect API.</p>
+    </div>
+    <label class="field" id="userField">
+      <span class="field-label">Username</span>
+      <input class="input" id="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false">
+      <span class="field-error" hidden></span>
+    </label>
+    <label class="field" id="passField">
+      <span class="field-label">Password</span>
+      <span class="input-wrap">
+        <input class="input" id="password" type="password" autocomplete="current-password">
+        <button type="button" class="input-btn" id="pwToggle" aria-label="Show password" aria-pressed="false"><i data-icon="eye"></i></button>
+      </span>
+      <span class="field-error" hidden></span>
+    </label>
+    <label class="check">
+      <input type="checkbox" id="verifyTLS">
+      <span>
+        <span class="check-label">Verify the console's certificate</span>
+        <span class="check-hint" id="verifyHint">Leave off for an IP address: consoles use a self-signed certificate.</span>
+      </span>
+    </label>
+    <div class="alert alert-error" id="testError" role="alert" hidden></div>
+    <div class="step-actions">
+      <button type="button" class="btn btn-ghost" data-back>Back</button>
+      <button type="submit" class="btn btn-primary" id="testBtn"><span>Test connection</span></button>
+    </div>
+  </form>
+
+  <form class="step" data-step="3" id="step3" novalidate hidden>
+    <div class="result-card" id="testResult"></div>
+    <p class="step-lead">Saving stores these settings and restarts the add-on. Live views on Google devices stop for a few seconds.</p>
+    <div class="alert alert-error" id="saveError" role="alert" hidden></div>
+    <div class="step-actions">
+      <button type="button" class="btn btn-ghost" data-back>Back</button>
+      <button type="submit" class="btn btn-primary" id="saveBtn"><span>Save and restart</span></button>
+    </div>
+  </form>
+</div>
+</dialog>
+
+<div class="savebar" id="savebar" role="region" aria-label="Unsaved camera changes" hidden>
+  <div class="savebar-text">
+    <strong id="saveCount"></strong>
+    <span id="saveHint"></span>
+  </div>
+  <div class="savebar-actions">
+    <button type="button" class="btn btn-ghost" id="discardBtn">Discard</button>
+    <button type="button" class="btn btn-primary" id="saveCamsBtn"><span>Save</span></button>
+  </div>
+</div>
+
+<div class="overlay" id="restartOverlay" hidden>
+  <div class="overlay-card" role="status">
+    <span class="spinner spinner-lg"></span>
+    <h2>Restarting the add-on</h2>
+    <p>This page reconnects by itself in a few seconds.</p>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>

@@ -236,10 +236,14 @@ func (c *Client) StreamURL(_ Camera, ch Channel) (string, error) {
 	return fmt.Sprintf("rtsps://%s:7441/%s", host, ch.RTSPAlias), nil
 }
 
-// Snapshot fetches a JPEG snapshot for the camera.
-func (c *Client) Snapshot(ctx context.Context, camID string) ([]byte, error) {
-	resp, err := c.do(ctx, http.MethodGet,
-		fmt.Sprintf("/proxy/protect/api/cameras/%s/snapshot?ts=%d", camID, time.Now().UnixMilli()), nil)
+// Snapshot fetches a JPEG snapshot for the camera. A width > 0 asks
+// Protect to scale it down, which keeps thumbnails small.
+func (c *Client) Snapshot(ctx context.Context, camID string, width int) ([]byte, error) {
+	path := fmt.Sprintf("/proxy/protect/api/cameras/%s/snapshot?ts=%d", url.PathEscape(camID), time.Now().UnixMilli())
+	if width > 0 {
+		path += fmt.Sprintf("&w=%d", width)
+	}
+	resp, err := c.do(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err
 	}

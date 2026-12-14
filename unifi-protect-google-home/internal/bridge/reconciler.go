@@ -426,6 +426,7 @@ func (r *Reconciler) syncStream(cam unifi.Camera) bool {
 		return false
 	}
 	if registered && url == cur {
+		r.src.setChannel(cam.ID, *ch)
 		return false
 	}
 	// Sessions already holding the old Stream keep their reference and
@@ -435,6 +436,7 @@ func (r *Reconciler) syncStream(cam unifi.Camera) bool {
 	st.Linger = streamLinger
 	r.reg.Put(st)
 	r.src.setRTSPURL(cam.ID, url, r.verifyTLS)
+	r.src.setChannel(cam.ID, *ch)
 	if registered {
 		log.Printf("camera %s (%s): stream URL changed, re-registered", cam.ID, cam.Name)
 	} else {

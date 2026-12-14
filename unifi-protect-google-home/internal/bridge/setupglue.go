@@ -164,6 +164,20 @@ func NewStatus(cfg *config.Config, uc *unifi.Client, src *CameraSource, fulfill 
 	}
 }
 
+// snapshotWidth is the thumbnail width requested from Protect: enough for
+// a camera card on a high-DPI screen, a fraction of a full-size still.
+const snapshotWidth = 640
+
+// CameraSnapshot implements setup.SnapshotProvider. The ID must be a
+// camera from the latest bootstrap; it is interpolated into a Protect API
+// path that is called with the add-on's credentials.
+func (b *Status) CameraSnapshot(ctx context.Context, camID string) ([]byte, error) {
+	if !b.src.has(camID) {
+		return nil, setup.ErrUnknownCamera
+	}
+	return b.uc.Snapshot(ctx, camID, snapshotWidth)
+}
+
 // Status implements setup.StatusProvider.
 func (b *Status) Status() setup.StatusSnapshot {
 	cams := b.src.Snapshot()
@@ -185,13 +199,15 @@ func (b *Status) Status() setup.StatusSnapshot {
 			// The reconciler's atomic is the runtime source of truth for
 			// the hot-appliable ws log level; reading cfg here would race
 			// with the setup-UI applier.
-			WSEventLog: b.rec.WSEventLog(),
+			WSEventLog:    b.rec.WSEventLog(),
+			StreamQuality: b.cfg.Bridge.StreamQuality,
 		},
 		Google: setup.GoogleStatus{
 			HomeGraphEnabled:    b.cfg.Google.HomeGraphEnabled(),
 			HomeGraphConfigured: b.hg != nil,
 			ProjectID:           b.cfg.Google.ProjectID,
 			OAuthConfigured:     b.cfg.Google.OAuthClientID != "" && b.cfg.Google.OAuthClientSecret != "",
+			OAuthClientID:       b.cfg.Google.OAuthClientID,
 		},
 	}
 	if b.hg != nil {
@@ -201,14 +217,19 @@ func (b *Status) Status() setup.StatusSnapshot {
 	}
 	out.Cameras = make([]setup.CameraInfo, 0, len(cams))
 	for _, c := range cams {
-		out.Cameras = append(out.Cameras, setup.CameraInfo{
+		info := setup.CameraInfo{
 			ID:       c.ID,
 			Name:     c.Name,
 			Model:    c.Model,
 			Online:   c.Online,
 			Doorbell: ghome.IsDoorbell(c),
 			Exposed:  b.src.IsAllowed(c.ID),
-		})
+		}
+		if ch, ok := b.src.streamChannel(c.ID); ok {
+			info.Streamable = true
+			info.Channel, info.Width, info.Height = ch.Name, ch.Width, ch.Height
+		}
+		out.Cameras = append(out.Cameras, info)
 	}
 	// Persisted SYNC fingerprint (so the UI can confirm Google has the
 	// current device list and that we're under quota).
