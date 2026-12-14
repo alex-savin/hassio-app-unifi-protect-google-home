@@ -400,3 +400,50 @@ func TestValidate(t *testing.T) {
 		t.Error("Validate accepted a token signed with a different secret")
 	}
 }
+
+// TestConsentPage_NotFramable checks the consent page's headers: it is
+// internet-facing and takes a password, so it must not load in a frame
+// (clickjacking) or be cached.
+func TestConsentPage_NotFramable(t *testing.T) {
+	s := newTestServer()
+	for _, req := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+authorizeQuery(testClientID, testRedirectURI, "code"), nil),
+		newAuthorizePOST("wrong-password"),
+	} {
+		rr := doAuthorize(s, req)
+		h := rr.Header()
+		if h.Get("X-Frame-Options") != "DENY" || !strings.Contains(h.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+			t.Errorf("%s: framing allowed: %v", req.Method, h)
+		}
+		if h.Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: Cache-Control=%q", req.Method, h.Get("Cache-Control"))
+		}
+		if !strings.Contains(rr.Body.String(), `name="viewport"`) {
+			t.Errorf("%s: page has no mobile viewport", req.Method)
+		}
+	}
+}
+
+// TestConsentPage_LockedOut checks that the rate limit answers with the
+// page, explaining the wait, instead of a bare text error, and offers no
+// password field while locked.
+func TestConsentPage_LockedOut(t *testing.T) {
+	s := newTestServer()
+	for i := 0; i < pwMaxPerIP; i++ {
+		doAuthorize(s, newAuthorizePOST("wrong-password"))
+	}
+	rr := doAuthorize(s, newAuthorizePOST(testPassword))
+	if rr.Code != http.StatusTooManyRequests {
+		t.Fatalf("status=%d, want 429", rr.Code)
+	}
+	body := rr.Body.String()
+	if !strings.Contains(body, "Try again in 15 minutes") {
+		t.Errorf("lockout page does not say when to retry: %s", body)
+	}
+	if strings.Contains(body, `name="password"`) {
+		t.Errorf("lockout page still shows the password form")
+	}
+	if ct := rr.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Errorf("Content-Type=%q", ct)
+	}
+}
