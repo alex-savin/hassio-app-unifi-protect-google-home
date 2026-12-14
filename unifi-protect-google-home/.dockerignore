@@ -8,6 +8,10 @@
 *.md
 LICENSE
 
+# Add-on store artwork: read by Home Assistant from the repository, not the image.
+icon.png
+icon.svg
+
 # Test artifacts
 *.test
 coverage.out
