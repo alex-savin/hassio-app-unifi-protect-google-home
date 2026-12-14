@@ -116,7 +116,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           # Pinned so lint results are reproducible; bump deliberately.
-          version: v2.12.2
+          version: v2.16.0
           working-directory: unifi-protect-google-home
 
   test-go:
@@ -144,6 +144,23 @@ jobs:
           files: unifi-protect-google-home/coverage.out
           fail_ci_if_error: false
 
+  govulncheck:
+    name: Go vulnerability check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # Reports only vulnerabilities in code the bridge actually calls,
+      # including the Go standard library of the toolchain go.mod selects.
+      - name: Run govulncheck
+        uses: golang/govulncheck-action@v1
+        with:
+          repo-checkout: false
+          work-dir: unifi-protect-google-home
+          go-version-file: unifi-protect-google-home/go.mod
+          cache-dependency-path: unifi-protect-google-home/go.sum
+
   build-test-init:
     name: Initialize build matrix
     needs:
@@ -154,6 +171,7 @@ jobs:
       - lint-yaml
       - lint-go
       - test-go
+      - govulncheck
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}

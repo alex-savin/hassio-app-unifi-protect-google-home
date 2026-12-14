@@ -1,7 +1,9 @@
-# syntax=docker/dockerfile:1.7
-# BUILD_FROM is injected by the HA builder from build.yaml; the default
-# keeps plain `docker build` working locally. Declared before the first
-# FROM so it is global — an ARG between stages would be scoped to the
+# syntax=docker/dockerfile:1
+# The CI builder (home-assistant/builder/actions/build-image) does not read
+# build.yaml and passes no BUILD_FROM, so this default is the base image every
+# published image actually uses: the multi-arch base, resolved to the native
+# runner's platform. Bump it together with build.yaml. Declared before the
+# first FROM so it is global — an ARG between stages would be scoped to the
 # build stage and leave the runtime FROM blank.
 ARG BUILD_FROM=ghcr.io/home-assistant/base:3.24
 

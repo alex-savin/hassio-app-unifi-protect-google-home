@@ -14,6 +14,7 @@ name: Release
 
 env:
   ADDON_SLUG: unifi-protect-google-home
+  ARCHITECTURES: '["amd64", "aarch64"]'
 
 permissions:
   contents: read
@@ -36,20 +37,37 @@ jobs:
           VERSION="$(yq eval '.version' "${ADDON_SLUG}/config.yaml")"
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
 
+  build-init:
+    name: Initialize build matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      # The builder's build-image action builds for the runner's own
+      # platform (it sets no buildx `platforms`), so every arch must run on
+      # a native runner. This action maps aarch64 to ubuntu-24.04-arm; a
+      # hardcoded x86 runner silently publishes an amd64 binary under the
+      # aarch64 image name.
+      - name: Get build matrix
+        id: matrix
+        uses: home-assistant/builder/actions/prepare-multi-arch-matrix@2026.09.0
+        with:
+          architectures: ${{ env.ARCHITECTURES }}
+          image-name: ${{ env.ADDON_SLUG }}
+
   build:
     name: Build & push image (${{ matrix.arch }})
-    needs: version
-    runs-on: ubuntu-24.04
+    needs:
+      - version
+      - build-init
+    runs-on: ${{ matrix.os }}
     permissions:
       contents: read
       id-token: write
       packages: write
     strategy:
       fail-fast: false
-      matrix:
-        arch:
-          - amd64
-          - aarch64
+      matrix: ${{ fromJSON(needs.build-init.outputs.matrix) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -61,8 +79,7 @@ jobs:
         with:
           arch: ${{ matrix.arch }}
           container-registry-password: ${{ secrets.GITHUB_TOKEN }}
-          image: >-
-            ghcr.io/${{ github.repository_owner }}/${{ matrix.arch }}-${{ env.ADDON_SLUG }}
+          image: ${{ matrix.image }}
           image-tags: |
             ${{ needs.version.outputs.version }}
             latest
@@ -83,7 +100,7 @@ jobs:
       - name: Publish multi-arch manifest
         uses: home-assistant/builder/actions/publish-multi-arch-manifest@2026.09.0
         with:
-          architectures: '["amd64", "aarch64"]'
+          architectures: ${{ env.ARCHITECTURES }}
           container-registry-password: ${{ secrets.GITHUB_TOKEN }}
           image-name: ${{ env.ADDON_SLUG }}
           image-tags: |
