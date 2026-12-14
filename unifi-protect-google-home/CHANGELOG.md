@@ -1,3 +1,10 @@
+## 0.6.1
+
+The add-on works with Home Assistant's watchdog, and its pages show the new icon.
+
+- **Watchdog support.** With the add-on's Watchdog switch on, Home Assistant now restarts it when the bridge gets stuck: when the camera refresh loop stops finishing, or the endpoint Google calls stops answering. The Docker health check behind the switch could never fail before: when the public endpoint did not answer, it fell back to the setup page, which always answers. It now uses a dedicated `/healthz`, which stays healthy while the add-on waits for its settings or for the console, and while Protect or the internet is down, since a restart fixes none of those.
+- **The Web UI and the account-linking page show the add-on's icon**, the same as in the add-on store.
+
 ## 0.6.0
 
 Faster live view on Nest displays, a redesigned Web UI, a fix for camera streams that could stop working until the add-on was restarted, and working aarch64 images.

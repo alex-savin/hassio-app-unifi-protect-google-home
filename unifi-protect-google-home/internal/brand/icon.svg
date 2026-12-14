@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Source of icon.png (128×128). A smart display on its base, showing an
+       eye: cameras watched on Google Home displays. Brand colours match the
+       Web UI (#2d7ff9 → #14b8a6). -->
+  <defs>
+    <linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="512" y2="512">
+      <stop offset="0" stop-color="#2d7ff9"/>
+      <stop offset="1" stop-color="#14b8a6"/>
+    </linearGradient>
+    <radialGradient id="shine" cx="0.22" cy="0.08" r="0.95">
+      <stop offset="0" stop-color="#fff" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16345f"/>
+      <stop offset="1" stop-color="#0a1a33"/>
+    </linearGradient>
+    <linearGradient id="iris" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3b8bff"/>
+      <stop offset="1" stop-color="#14b8a6"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="11" stdDeviation="13" flood-color="#062b4a" flood-opacity=".28"/>
+    </filter>
+  </defs>
+
+  <!-- Tile -->
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="116" fill="url(#shine)"/>
+
+  <!-- Base, and the display in front of it -->
+  <g filter="url(#shadow)">
+    <rect x="106" y="300" width="300" height="114" rx="57" fill="#fff" opacity=".82"/>
+    <rect x="54" y="98" width="404" height="260" rx="37" fill="#fff"/>
+  </g>
+  <rect x="78" y="122" width="356" height="212" rx="18" fill="url(#screen)"/>
+
+  <!-- Eye -->
+  <path d="M134 228 A143.4 143.4 0 0 1 378 228 A143.4 143.4 0 0 1 134 228 Z" fill="#fff"/>
+  <circle cx="256" cy="228" r="58.5" fill="url(#iris)"/>
+  <circle cx="256" cy="228" r="28" fill="#0a1c38"/>
+  <circle cx="273.5" cy="210.5" r="10" fill="#fff"/>
+</svg>

@@ -124,6 +124,23 @@ Discovery is only available through the ingress UI: the public port serves
 exclusively the internet-facing endpoints Google needs (fulfillment, OAuth,
 signed stream URLs), so it deliberately exposes no LAN-scanning routes.
 
+## Watchdog
+
+Turn on **Watchdog** on the add-on's Info tab and Home Assistant restarts
+the add-on when it stops, and when its health check fails three times in a
+row. The check runs every minute, so a stuck bridge is restarted after about
+three minutes. It fails only for problems a restart fixes:
+
+- the camera refresh loop, which re-reads the camera list from Protect every
+  10 seconds, has not finished a refresh in 3 minutes: it is stuck;
+- the endpoint Google calls (port 8099) no longer answers.
+
+It never fails while the add-on waits for its settings or for the UniFi
+console, or while Protect or the internet is down: a restart fixes none of
+those, and restarting with rejected credentials would only get the add-on
+locked out by UniFi OS. Before a restart the log says why, in a line
+starting `watchdog: health check failed:`.
+
 ## Troubleshooting
 
 - **Cameras don't appear** — Check `unifi.host`, credentials, and that the

@@ -421,6 +421,9 @@ func TestConsentPage_NotFramable(t *testing.T) {
 		if !strings.Contains(rr.Body.String(), `name="viewport"`) {
 			t.Errorf("%s: page has no mobile viewport", req.Method)
 		}
+		if !strings.Contains(rr.Body.String(), `id="iris"`) {
+			t.Errorf("%s: page does not show the add-on icon", req.Method)
+		}
 	}
 }
 

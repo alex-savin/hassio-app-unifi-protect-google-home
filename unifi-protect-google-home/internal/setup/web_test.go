@@ -9,6 +9,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/alex-savin/hassio-app-unifi-protect-google-home/internal/brand"
 )
 
 func serve(s *Server, method, path string) *httptest.ResponseRecorder {
@@ -209,4 +212,78 @@ func TestWithPrefix(t *testing.T) {
 			t.Errorf("withPrefix(%q)=%q, want %q", tc.err, got, tc.want)
 		}
 	}
+}
+
+func TestIconRoute(t *testing.T) {
+	rr := serve(&Server{}, http.MethodGet, "/icon.svg")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d", rr.Code)
+	}
+	if ct := rr.Header().Get("Content-Type"); ct != "image/svg+xml" {
+		t.Errorf("Content-Type=%q", ct)
+	}
+	if rr.Body.String() != brand.IconSVG {
+		t.Errorf("served icon differs from brand.IconSVG")
+	}
+	if body := serve(&Server{}, http.MethodGet, "/").Body.String(); !strings.Contains(body, `src="./icon.svg"`) {
+		t.Errorf("page header does not use ./icon.svg")
+	}
+}
+
+type fakeHealth struct {
+	err   error
+	block bool
+}
+
+func (f fakeHealth) Check(ctx context.Context) error {
+	if f.block {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return f.err
+}
+
+// TestHealthz checks the endpoint the Dockerfile HEALTHCHECK, and so the
+// Supervisor's watchdog, relies on.
+func TestHealthz(t *testing.T) {
+	running := staticStatus{s: StatusSnapshot{UniFi: UniFiStatus{Connected: true}}}
+
+	t.Run("setup mode is healthy even with a failing checker", func(t *testing.T) {
+		s := &Server{}
+		s.SetNotice(Notice{Kind: NoticeAuth})
+		s.SetHealth(fakeHealth{err: errors.New("broken")})
+		if rr := serve(s, http.MethodGet, "/healthz"); rr.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%q, want 200: a restart cannot fix setup mode", rr.Code, rr.Body.String())
+		}
+	})
+	t.Run("running and healthy", func(t *testing.T) {
+		s := &Server{}
+		s.SetStatus(running)
+		s.SetHealth(fakeHealth{})
+		if rr := serve(s, http.MethodGet, "/healthz"); rr.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%q", rr.Code, rr.Body.String())
+		}
+	})
+	t.Run("running and stuck", func(t *testing.T) {
+		s := &Server{}
+		s.SetStatus(running)
+		s.SetHealth(fakeHealth{err: errors.New("camera refresh loop stuck")})
+		rr := serve(s, http.MethodGet, "/healthz")
+		if rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), "refresh loop stuck") {
+			t.Fatalf("status=%d body=%q, want 503 with the reason", rr.Code, rr.Body.String())
+		}
+	})
+	t.Run("a hanging check answers 503 in time", func(t *testing.T) {
+		old := healthTimeout
+		healthTimeout = 50 * time.Millisecond
+		defer func() { healthTimeout = old }()
+		s := &Server{}
+		s.SetStatus(running)
+		s.SetHealth(fakeHealth{block: true})
+		start := time.Now()
+		rr := serve(s, http.MethodGet, "/healthz")
+		if rr.Code != http.StatusServiceUnavailable || time.Since(start) > 2*time.Second {
+			t.Fatalf("status=%d after %s", rr.Code, time.Since(start))
+		}
+	})
 }

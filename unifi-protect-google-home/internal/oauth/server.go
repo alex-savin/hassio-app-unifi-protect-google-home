@@ -28,6 +28,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/alex-savin/hassio-app-unifi-protect-google-home/internal/brand"
 )
 
 const (
@@ -421,6 +423,9 @@ func renderConsent(w http.ResponseWriter, status int, d consentData) {
 
 func init() {
 	consentTpl = template.Must(template.New("consent").Parse(consentHTML))
+	// The add-on icon, as a template of its own so it is inlined as markup
+	// (it is trusted, embedded at build time) without a template.HTML cast.
+	template.Must(consentTpl.New("icon").Parse(brand.IconSVG))
 }
 
 var consentTpl *template.Template
@@ -476,13 +481,8 @@ main {
   background: var(--surface); border: 1px solid var(--border); border-radius: 20px;
   box-shadow: var(--shadow);
 }
-.marks { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 22px; color: var(--text-2); }
-.marks .brand { width: 48px; height: 48px; border-radius: 13px; }
-.marks .home {
-  display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%;
-  background: var(--accent-soft); color: var(--accent);
-}
-.marks .dots { width: 34px; height: 8px; }
+.marks { display: flex; justify-content: center; margin-bottom: 20px; }
+.marks svg { width: 64px; height: 64px; border-radius: 22.7%; box-shadow: 0 6px 16px rgba(16,24,40,.18); }
 h1 { margin: 0 0 8px; font-size: 21px; line-height: 1.3; text-align: center; letter-spacing: -.01em; }
 .lead { margin: 0 0 24px; color: var(--text-2); text-align: center; }
 label { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 600; }
@@ -519,17 +519,7 @@ label { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 600; }
 </head>
 <body>
 <main>
-  <div class="marks" aria-hidden="true">
-    <svg class="brand" viewBox="0 0 40 40">
-      <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2d7ff9"/><stop offset="1" stop-color="#14b8a6"/></linearGradient></defs>
-      <rect width="40" height="40" rx="11" fill="url(#g)"/>
-      <rect x="8.5" y="13.5" width="16" height="13" rx="3.2" fill="#fff"/>
-      <path d="M24.5 18.2 31.5 14.5v11l-7-3.7z" fill="#fff"/>
-      <circle cx="16.5" cy="20" r="3.1" fill="url(#g)"/>
-    </svg>
-    <svg class="dots" viewBox="0 0 34 8"><circle cx="4" cy="4" r="2" fill="currentColor"/><circle cx="17" cy="4" r="2" fill="currentColor"/><circle cx="30" cy="4" r="2" fill="currentColor"/></svg>
-    <span class="home"><svg class="icon" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5"/><path d="M6 9v11h12V9"/><path d="M10 20v-5.5h4V20"/></svg></span>
-  </div>
+  <div class="marks" aria-hidden="true">{{template "icon"}}</div>
   <h1>Link Google Home to your cameras</h1>
   <p class="lead">Google is asking for access to your UniFi Protect cameras. Enter the consent password from the add-on's configuration to allow it.</p>
 {{if .Locked}}
