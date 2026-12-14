@@ -56,8 +56,8 @@ func newTestServer() *Server {
 func TestVerifyToken_RoundTrip(t *testing.T) {
 	s := newTestServer()
 	exp := time.Now().Add(time.Minute).Unix()
-	tok := s.signToken("cam1", exp)
-	if err := s.verifyToken("cam1", strconv.FormatInt(exp, 10), tok); err != nil {
+	tok := s.signToken(purposeSignal, "cam1", exp)
+	if err := s.verifyToken(purposeSignal, "cam1", strconv.FormatInt(exp, 10), tok); err != nil {
 		t.Fatalf("valid token rejected: %v", err)
 	}
 }
@@ -65,8 +65,8 @@ func TestVerifyToken_RoundTrip(t *testing.T) {
 func TestVerifyToken_Expired(t *testing.T) {
 	s := newTestServer()
 	exp := time.Now().Add(-time.Minute).Unix()
-	tok := s.signToken("cam1", exp)
-	if err := s.verifyToken("cam1", strconv.FormatInt(exp, 10), tok); err == nil {
+	tok := s.signToken(purposeSignal, "cam1", exp)
+	if err := s.verifyToken(purposeSignal, "cam1", strconv.FormatInt(exp, 10), tok); err == nil {
 		t.Fatal("expired token accepted")
 	}
 }
@@ -74,8 +74,8 @@ func TestVerifyToken_Expired(t *testing.T) {
 func TestVerifyToken_WrongCamID(t *testing.T) {
 	s := newTestServer()
 	exp := time.Now().Add(time.Minute).Unix()
-	tok := s.signToken("cam1", exp)
-	if err := s.verifyToken("cam2", strconv.FormatInt(exp, 10), tok); err == nil {
+	tok := s.signToken(purposeSignal, "cam1", exp)
+	if err := s.verifyToken(purposeSignal, "cam2", strconv.FormatInt(exp, 10), tok); err == nil {
 		t.Fatal("token signed for cam1 accepted for cam2")
 	}
 }
@@ -83,21 +83,21 @@ func TestVerifyToken_WrongCamID(t *testing.T) {
 func TestVerifyToken_TamperedSig(t *testing.T) {
 	s := newTestServer()
 	exp := time.Now().Add(time.Minute).Unix()
-	tok := s.signToken("cam1", exp)
+	tok := s.signToken(purposeSignal, "cam1", exp)
 	flipped := "A"
 	if tok[0] == 'A' {
 		flipped = "B"
 	}
 	tampered := flipped + tok[1:]
-	if err := s.verifyToken("cam1", strconv.FormatInt(exp, 10), tampered); err == nil {
+	if err := s.verifyToken(purposeSignal, "cam1", strconv.FormatInt(exp, 10), tampered); err == nil {
 		t.Fatal("tampered signature accepted")
 	}
 }
 
 func TestVerifyToken_NonNumericExp(t *testing.T) {
 	s := newTestServer()
-	tok := s.signToken("cam1", time.Now().Add(time.Minute).Unix())
-	if err := s.verifyToken("cam1", "not-a-number", tok); err == nil {
+	tok := s.signToken(purposeSignal, "cam1", time.Now().Add(time.Minute).Unix())
+	if err := s.verifyToken(purposeSignal, "cam1", "not-a-number", tok); err == nil {
 		t.Fatal("non-numeric exp accepted")
 	}
 }
@@ -128,7 +128,7 @@ func TestSignalingURL_Shape(t *testing.T) {
 	if exp <= time.Now().Unix() {
 		t.Fatalf("exp %d not in the future", exp)
 	}
-	if err := s.verifyToken("cam1", q.Get("exp"), q.Get("t")); err != nil {
+	if err := s.verifyToken(purposeSignal, "cam1", q.Get("exp"), q.Get("t")); err != nil {
 		t.Fatalf("embedded token does not verify: %v", err)
 	}
 }
@@ -165,7 +165,7 @@ func TestHLSURL_Shape(t *testing.T) {
 	if exp <= time.Now().Unix() {
 		t.Fatalf("exp %d not in the future", exp)
 	}
-	if err := s.verifyToken(camID, expStr, sig); err != nil {
+	if err := s.verifyToken(purposeHLS, camID, expStr, sig); err != nil {
 		t.Fatalf("embedded token does not verify: %v", err)
 	}
 }
@@ -192,10 +192,10 @@ func TestProgressiveMP4URL_Shape(t *testing.T) {
 	if exp <= time.Now().Unix() {
 		t.Fatalf("exp %d not in the future", exp)
 	}
-	if sig != s.signToken("cam1", exp) {
+	if sig != s.signToken(purposeMP4, "cam1", exp) {
 		t.Fatalf("sig does not match signToken output: %q", sig)
 	}
-	if err := s.verifyToken("cam1", expStr, sig); err != nil {
+	if err := s.verifyToken(purposeMP4, "cam1", expStr, sig); err != nil {
 		t.Fatalf("token does not verify: %v", err)
 	}
 }
@@ -359,7 +359,7 @@ func TestMP4Handler_MalformedToken(t *testing.T) {
 func TestMP4Handler_MethodNotAllowed(t *testing.T) {
 	s := newTestServer()
 	exp := time.Now().Add(time.Hour).Unix()
-	tok := strconv.FormatInt(exp, 10) + "." + s.signToken("cam1", exp)
+	tok := strconv.FormatInt(exp, 10) + "." + s.signToken(purposeMP4, "cam1", exp)
 	req := httptest.NewRequest(http.MethodPost, "/mp4/cam1/stream.mp4", nil)
 	req.Header.Set("Authorization", "Bearer "+tok)
 	rr := httptest.NewRecorder()
@@ -401,7 +401,7 @@ func TestSignalHandler_HiddenCamera(t *testing.T) {
 	s.Allowed = func(string) bool { return false }
 
 	exp := time.Now().Add(time.Minute).Unix()
-	q := url.Values{"cam": {"cam1"}, "exp": {strconv.FormatInt(exp, 10)}, "t": {s.signToken("cam1", exp)}}
+	q := url.Values{"cam": {"cam1"}, "exp": {strconv.FormatInt(exp, 10)}, "t": {s.signToken(purposeSignal, "cam1", exp)}}
 	req := httptest.NewRequest(http.MethodPost, "/webrtc/signal?"+q.Encode(), strings.NewReader(`{"type":"offer","sdp":"v=0"}`))
 	rr := httptest.NewRecorder()
 	s.Routes().ServeHTTP(rr, req)
@@ -418,12 +418,36 @@ func TestSignalHandler_BodyLimit(t *testing.T) {
 	s.Registry.Put(streams.NewStream("cam1", nil))
 
 	exp := time.Now().Add(time.Minute).Unix()
-	q := url.Values{"cam": {"cam1"}, "exp": {strconv.FormatInt(exp, 10)}, "t": {s.signToken("cam1", exp)}}
+	q := url.Values{"cam": {"cam1"}, "exp": {strconv.FormatInt(exp, 10)}, "t": {s.signToken(purposeSignal, "cam1", exp)}}
 	body := `{"type":"offer","sdp":"` + strings.Repeat("a", maxSignalBody) + `"}`
 	req := httptest.NewRequest(http.MethodPost, "/webrtc/signal?"+q.Encode(), strings.NewReader(body))
 	rr := httptest.NewRecorder()
 	s.Routes().ServeHTTP(rr, req)
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d want 400", rr.Code)
+	}
+}
+
+// TestSignalHandler_RejectsOtherProtocolTokens: an HLS URL's path token or
+// an MP4 bearer token (both valid for an hour) must not open a WebRTC
+// session — signaling tokens are meant to live two minutes.
+func TestSignalHandler_RejectsOtherProtocolTokens(t *testing.T) {
+	s := newTestServer()
+	s.Registry = streams.NewRegistry()
+	s.Registry.Put(streams.NewStream("cam1", nil))
+
+	exp := time.Now().Add(time.Hour).Unix()
+	for _, purpose := range []string{purposeHLS, purposeMP4} {
+		q := url.Values{"cam": {"cam1"}, "exp": {strconv.FormatInt(exp, 10)}, "t": {s.signToken(purpose, "cam1", exp)}}
+		req := httptest.NewRequest(http.MethodPost, "/webrtc/signal?"+q.Encode(), strings.NewReader(`{"type":"offer","sdp":"v=0"}`))
+		rr := httptest.NewRecorder()
+		s.Routes().ServeHTTP(rr, req)
+		if rr.Code != http.StatusUnauthorized {
+			t.Errorf("%s token at /webrtc/signal: status=%d want 401", purpose, rr.Code)
+		}
+	}
+	// And the other way round: a signaling token does not open HLS.
+	if err := s.verifyToken(purposeHLS, "cam1", strconv.FormatInt(exp, 10), s.signToken(purposeSignal, "cam1", exp)); err == nil {
+		t.Error("signaling token accepted for HLS")
 	}
 }
