@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/alex-savin/hassio-app-unifi-protect-google-home/internal/brand"
 	"github.com/alex-savin/hassio-app-unifi-protect-google-home/internal/config"
 	"github.com/alex-savin/hassio-app-unifi-protect-google-home/internal/discovery"
 	"github.com/alex-savin/hassio-app-unifi-protect-google-home/internal/unifi"
@@ -44,6 +46,11 @@ const (
 	// publicCheckTimeout bounds the public-URL reachability check.
 	publicCheckTimeout = 8 * time.Second
 )
+
+// healthTimeout bounds a /healthz check, under the HEALTHCHECK's 8 s curl
+// limit so a slow check answers 503 with its reason instead of timing out.
+// A variable so tests can shorten it.
+var healthTimeout = 5 * time.Second
 
 // Server hosts the ingress setup UI.
 type Server struct {
@@ -71,6 +78,8 @@ type Server struct {
 	wsLogApplier atomic.Value // holds wsLogApplierBox
 	// snapshots serves camera thumbnails. nil in setup-only mode.
 	snapshots atomic.Value // holds snapshotBox
+	// health answers the Supervisor's watchdog. nil in setup-only mode.
+	health atomic.Value // holds healthBox
 	// notice says why the bridge is in setup-only mode (see SetNotice).
 	notice atomic.Pointer[Notice]
 
@@ -123,6 +132,16 @@ func (s *Server) SetSnapshots(p SnapshotProvider) {
 	s.snapshots.Store(snapshotBox{p})
 }
 
+// SetHealth registers the running bridge's health check, which /healthz
+// (the Supervisor's watchdog) runs. Safe to call concurrently with HTTP
+// handlers.
+func (s *Server) SetHealth(h HealthChecker) {
+	if s == nil {
+		return
+	}
+	s.health.Store(healthBox{h})
+}
+
 // SetNotice records why the bridge is not running yet. The status page
 // shows it while no StatusProvider is registered.
 func (s *Server) SetNotice(n Notice) {
@@ -144,6 +163,9 @@ type wsLogApplierBox struct{ a WSLogApplier }
 // snapshotBox boxes a SnapshotProvider so atomic.Value can carry a typed nil.
 type snapshotBox struct{ p SnapshotProvider }
 
+// healthBox boxes a HealthChecker so atomic.Value can carry a typed nil.
+type healthBox struct{ h HealthChecker }
+
 func (s *Server) loadStatus() StatusProvider {
 	v, _ := s.status.Load().(statusBox)
 	return v.p
@@ -162,6 +184,11 @@ func (s *Server) loadWSLogApplier() WSLogApplier {
 func (s *Server) loadSnapshots() SnapshotProvider {
 	v, _ := s.snapshots.Load().(snapshotBox)
 	return v.p
+}
+
+func (s *Server) loadHealth() HealthChecker {
+	v, _ := s.health.Load().(healthBox)
+	return v.h
 }
 
 // New returns a Server configured from the standard add-on environment.
@@ -184,6 +211,8 @@ func New() *Server {
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", staticHandler())
+	mux.HandleFunc("GET /icon.svg", iconHandler)
+	mux.HandleFunc("GET /healthz", s.healthHandler)
 	mux.HandleFunc("/api/status", s.statusHandler)
 	mux.HandleFunc("/api/discover", s.discoverHandler)
 	mux.HandleFunc("/api/validate", s.validateHandler)
@@ -213,6 +242,40 @@ func staticHandler() http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		files.ServeHTTP(w, r)
 	})
+}
+
+// iconHandler serves the add-on icon, for the page header and favicon.
+func iconHandler(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = io.WriteString(w, brand.IconSVG)
+}
+
+// healthHandler is the Dockerfile HEALTHCHECK's check, on which the
+// Supervisor's watchdog restarts the add-on (with its Watchdog switch on).
+// It runs on this server because this server is up in every state, setup
+// mode included. In setup mode it always answers 200: the bridge is waiting
+// for settings or for the console, and a restart fixes neither; failing
+// would restart the add-on every few minutes, and with rejected
+// credentials each restart would be another failed UniFi OS login. Once
+// the bridge runs, it answers 503 when the bridge's check fails.
+func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	h := s.loadHealth()
+	if h == nil || s.loadStatus() == nil {
+		_, _ = io.WriteString(w, "ok (setup mode)\n")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), healthTimeout)
+	defer cancel()
+	if err := h.Check(ctx); err != nil {
+		log.Printf("watchdog: health check failed: %v", err)
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	_, _ = io.WriteString(w, "ok\n")
 }
 
 // statusHandler returns a JSON snapshot of the running bridge. When no

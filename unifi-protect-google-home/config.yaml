@@ -10,9 +10,12 @@ arch:
   - aarch64
 startup: services
 init: false
-# Liveness is the Docker HEALTHCHECK in the Dockerfile (the add-on linter
-# rejects the obsolete `watchdog` key); it probes /healthz on the public
-# server with a setup-UI fallback.
+# Watchdog: no `watchdog` key here (the add-on linter rejects it as
+# deprecated, replaced by the Dockerfile's HEALTHCHECK). With the add-on's
+# Watchdog switch on, the Supervisor restarts the container when that
+# HEALTHCHECK reports it unhealthy; it checks /healthz on the setup server
+# (8100), which fails only for a stuck bridge, never in setup mode or for an
+# unreachable console (Dockerfile, DOCS.md "Watchdog").
 # Ingress: serves the autodiscovery + setup UI inside Home Assistant.
 ingress: true
 ingress_port: 8100

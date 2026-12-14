@@ -124,6 +124,14 @@ type SnapshotProvider interface {
 	CameraSnapshot(ctx context.Context, camID string) ([]byte, error)
 }
 
+// HealthChecker is implemented by the running bridge for /healthz, the
+// check behind the Supervisor's watchdog: Check returns an error only for a
+// fault a restart can fix (a hung loop or server), never for an unreachable
+// console or internet.
+type HealthChecker interface {
+	Check(ctx context.Context) error
+}
+
 // ErrUnknownCamera is returned by SnapshotProvider for an unknown camera ID.
 var ErrUnknownCamera = errors.New("unknown camera")
 

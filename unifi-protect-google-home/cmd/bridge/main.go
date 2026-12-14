@@ -9,6 +9,7 @@ import (
 	"flag"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -300,13 +301,21 @@ func run() int {
 		IdleTimeout:       120 * time.Second,
 	}
 
+	// Listen before serving, so the watchdog's health check is registered
+	// only once the public endpoint it probes accepts connections.
+	ln, err := net.Listen("tcp", cfg.Bridge.ListenAddr)
+	if err != nil {
+		log.Printf("http: %v", err)
+		return 1
+	}
 	srvErr := make(chan error, 1)
 	go func() {
 		log.Printf("listening on %s", cfg.Bridge.ListenAddr)
-		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			srvErr <- err
 		}
 	}()
+	setupSrv.SetHealth(bridge.NewHealth(rec, cfg.Bridge.ListenAddr))
 
 	select {
 	case <-ctx.Done():

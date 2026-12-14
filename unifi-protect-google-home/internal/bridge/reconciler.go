@@ -46,6 +46,11 @@ type Reconciler struct {
 	// diffs against the same previous snapshot would double-register
 	// streams and double-fire RequestSync.
 	refreshMu sync.Mutex
+	// refreshedAt is when the last Refresh returned (unix nanoseconds),
+	// failed or not. The watchdog's health check reads it: the safety
+	// ticker runs Refresh every bootstrapInterval, so a stale value means
+	// the loop is stuck, not that Protect is unreachable.
+	refreshedAt atomic.Int64
 }
 
 // NewReconciler wires a Reconciler. hg may be nil (HomeGraph disabled).
@@ -290,6 +295,7 @@ func (r *Reconciler) watchEvents(ctx context.Context, fire func()) {
 // online-state change calls ReportState. Returns the controller's
 // lastUpdateID so the WS subscription can resume from the right cursor.
 func (r *Reconciler) Refresh(ctx context.Context) (string, error) {
+	defer func() { r.refreshedAt.Store(time.Now().UnixNano()) }()
 	r.refreshMu.Lock()
 	defer r.refreshMu.Unlock()
 
@@ -448,6 +454,16 @@ func (r *Reconciler) syncStream(cam unifi.Camera) bool {
 func (r *Reconciler) unregisterStream(camID string) {
 	r.reg.Delete(camID)
 	r.src.deleteRTSPURL(camID)
+}
+
+// sinceRefresh is how long ago the last Refresh returned; zero before the
+// first one.
+func (r *Reconciler) sinceRefresh() time.Duration {
+	at := r.refreshedAt.Load()
+	if at == 0 {
+		return 0
+	}
+	return time.Since(time.Unix(0, at))
 }
 
 // decodeOnline extracts the online flag from a Protect WS update payload.

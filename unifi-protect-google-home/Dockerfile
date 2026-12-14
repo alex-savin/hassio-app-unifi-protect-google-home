@@ -59,10 +59,16 @@ LABEL \
 COPY --from=build /out/bridge /usr/local/bin/bridge
 COPY rootfs /
 
-# The public bridge serves /healthz on 8099 once configured; in setup-only
-# mode (no valid config yet) only the ingress setup UI on 8100 is up, so
-# probe both — a half-configured add-on must not flap as unhealthy.
+# Liveness for the Supervisor's watchdog: with the add-on's Watchdog switch
+# on, it restarts the container once Docker reports it unhealthy (three
+# failed checks in a row, so about three minutes). The check is the setup
+# server's /healthz on 8100, which is up in every state: in setup mode it
+# answers 200 (a restart fixes neither missing settings nor an unreachable
+# console), and once the bridge runs it fails only when the camera refresh
+# loop is stuck or the public endpoint on 8099 stops answering. Without the
+# Supervisor (no setup server, curl exit 7: nothing listening) it falls back
+# to the public /healthz. Any other failure, a 503 included, is final.
 HEALTHCHECK --interval=60s --timeout=10s --start-period=60s --retries=3 \
-    CMD ["/bin/sh", "-c", "curl -fs http://127.0.0.1:8099/healthz || curl -fs http://127.0.0.1:8100/ || exit 1"]
+    CMD ["/bin/sh", "-c", "curl -fsS -m 8 -o /dev/null http://127.0.0.1:8100/healthz; rc=$?; if [ \"$rc\" = 7 ]; then exec curl -fsS -m 8 -o /dev/null http://127.0.0.1:8099/healthz; fi; exit \"$rc\""]
 
 # S6-overlay (provided by the HA base image) supervises /etc/services.d/*; no CMD needed.
