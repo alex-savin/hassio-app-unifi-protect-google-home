@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -86,6 +87,12 @@ func New(cfg config.UniFi) *Client {
 // Host returns the controller host (without scheme).
 func (c *Client) Host() string { return c.cfg.Host }
 
+// ErrAuthRejected marks a login the controller refused (HTTP 401/403):
+// wrong credentials, as opposed to a controller that is unreachable or
+// still booting. Callers should not retry it in a loop — UniFi OS
+// throttles repeated failed logins by source IP.
+var ErrAuthRejected = errors.New("credentials rejected")
+
 // Login performs the UniFi OS login and captures session + CSRF tokens.
 func (c *Client) Login(ctx context.Context) error {
 	body, _ := json.Marshal(map[string]any{
@@ -108,6 +115,9 @@ func (c *Client) Login(ctx context.Context) error {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return fmt.Errorf("login: %w (status %d: %s)", ErrAuthRejected, resp.StatusCode, strings.TrimSpace(string(b)))
+		}
 		return fmt.Errorf("login: status %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
 	}
 

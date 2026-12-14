@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log"
 	"log/slog"
@@ -57,6 +58,49 @@ func main() {
 	os.Exit(run())
 }
 
+// connectProtect logs in and loads the first bootstrap, retrying with
+// backoff while the controller is unreachable: after a power cut Home
+// Assistant is usually back well before a UDM/UNVR, and exiting would halt
+// the add-on (see the s6 finish script) until someone restarted it by hand.
+// Rejected credentials are returned at once instead — retrying them would
+// get this host's IP throttled by UniFi OS. Returns nil without connecting
+// if ctx ends first.
+func connectProtect(ctx context.Context, uc *unifi.Client, rec *bridge.Reconciler) error {
+	const maxBackoff = 2 * time.Minute
+	backoff := 5 * time.Second
+	for {
+		err := uc.Login(ctx)
+		if err == nil {
+			_, err = rec.Refresh(ctx)
+		}
+		if err == nil || ctx.Err() != nil {
+			return nil
+		}
+		if errors.Is(err, unifi.ErrAuthRejected) {
+			return err
+		}
+		log.Printf("unifi: controller not reachable yet (%v); retrying in %s", err, backoff)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, maxBackoff)
+	}
+}
+
+// setupOnly keeps the add-on alive on the ingress setup UI alone, so a
+// configuration problem can be fixed from the browser instead of halting
+// the add-on. Without a setup UI (local runs) it exits with an error.
+func setupOnly(ctx context.Context, setupSrv *setup.Server) int {
+	if setupSrv == nil {
+		return 1
+	}
+	log.Printf("running in setup-only mode — open the add-on Web UI to fix the UniFi Protect settings")
+	<-ctx.Done()
+	return 0
+}
+
 func run() int {
 	optsPath := flag.String("options", "/data/options.json", "Path to HA add-on options.json")
 	setupAddr := flag.String("setup-addr", "0.0.0.0:8100", "Listen address for the ingress setup UI")
@@ -94,12 +138,7 @@ func run() int {
 	cfg, err := config.Load(*optsPath)
 	if err != nil {
 		log.Printf("config: %v", err)
-		if setupSrv == nil {
-			return 1
-		}
-		log.Printf("running in setup-only mode — open the add-on Web UI to configure UniFi Protect")
-		<-ctx.Done()
-		return 0
+		return setupOnly(ctx, setupSrv)
 	}
 
 	lvl := parseLogLevel(cfg.Bridge.LogLevel)
@@ -109,10 +148,6 @@ func run() int {
 	slog.Info("bridge starting", "log_level", lvl.String())
 
 	uc := unifi.New(cfg.UniFi)
-	if err := uc.Login(ctx); err != nil {
-		log.Printf("unifi login: %v", err)
-		return 1
-	}
 
 	registry := streams.NewRegistry()
 	src := bridge.NewCameraSource(cfg.Bridge.ExposedCameras)
@@ -149,15 +184,18 @@ func run() int {
 	log.Printf("protect ws: event log level = %s", rec.WSEventLog())
 	log.Printf("stream quality: %s", cfg.Bridge.StreamQuality)
 
-	if _, err := rec.Refresh(ctx); err != nil {
-		log.Printf("initial bootstrap: %v", err)
-		return 1
+	if err := connectProtect(ctx, uc, rec); err != nil {
+		log.Printf("unifi: %v", err)
+		return setupOnly(ctx, setupSrv)
+	}
+	if ctx.Err() != nil {
+		return 0
 	}
 	if uc.AuthUserCloudOnly() {
 		log.Printf("unifi: the configured account is a Ubiquiti cloud (SSO) user; " +
 			"Protect rejects API access for cloud accounts. Create a local UniFi OS " +
 			"admin account at https://<controller>/users and reconfigure the add-on.")
-		return 1
+		return setupOnly(ctx, setupSrv)
 	}
 	if v, mac := uc.NVRInfo(); v != "" {
 		log.Printf("unifi: connected to NVR %s (Protect %s)", mac, v)

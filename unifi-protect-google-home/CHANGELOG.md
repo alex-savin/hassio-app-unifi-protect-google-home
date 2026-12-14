@@ -12,8 +12,13 @@ Faster live view on Nest displays, a fix for camera streams that could stop work
 - **ICE gathering is capped at 2 s.** If the STUN server is unreachable, the bridge answers with the candidates it already has instead of making each view wait for pion's STUN timeout.
 - **Startup is visible in the log.** Each view logs RTSP connect time, the time to the first keyframe after PLAY, when the answer was ready, the connection states, and when the viewer's first RTCP arrived. Rejected WebRTC offers are now logged too; before, a bad token, an unknown camera or malformed JSON failed silently.
 
+### Security
+
+- **Stream links only work for their own protocol.** WebRTC signaling links (2 minutes), HLS links (1 hour) and MP4 tokens were all signed the same way. A token from an HLS link, which sits in the URL path and so ends up in reverse-proxy access logs, could open WebRTC sessions for an hour. Links issued before the upgrade stop working; Google fetches new ones on the next view.
+
 ### Reliability
 
+- **The add-on no longer stops for good when UniFi Protect is unreachable at startup.** After a power cut Home Assistant is usually back well before a UDM or UNVR. The add-on used to exit, and the Supervisor halted it until someone restarted it by hand. It now retries with backoff (5 s up to 2 min). Rejected credentials are not retried, because UniFi OS throttles failed logins; the add-on stays up on its setup page instead, so they can be fixed from the Web UI.
 - **Fixed a deadlock that could leave a camera's WebRTC stream dead until the add-on restarted.** When the last viewer left while a video packet was being processed, stopping the RTSP session waited on that packet's handler, which in turn waited on the lock that stop was holding. Every later view of that camera then hung.
 
 ### Build & project
