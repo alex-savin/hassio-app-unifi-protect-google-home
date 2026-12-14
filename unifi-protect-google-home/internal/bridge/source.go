@@ -213,12 +213,17 @@ func (s *CameraSource) ListCameras() []ghome.Camera {
 	return out
 }
 
-// SignalingURL implements ghome.Source.
+// SignalingURL implements ghome.Source. Google asks for it (EXECUTE
+// GetCameraStream) right before posting the WebRTC offer, so the camera's
+// upstream is warmed here to take the RTSP connect off the viewer's
+// critical path.
 func (s *CameraSource) SignalingURL(camID string) (string, error) {
 	if !s.IsAllowed(camID) {
 		return "", errCameraNotExposed
 	}
-	return s.signalingServer().SignalingURL(camID)
+	srv := s.signalingServer()
+	srv.WarmStream(camID)
+	return srv.SignalingURL(camID)
 }
 
 // HLSURL implements ghome.Source.

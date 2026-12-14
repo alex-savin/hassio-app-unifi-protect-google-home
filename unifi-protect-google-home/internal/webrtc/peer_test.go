@@ -13,15 +13,27 @@ import (
 )
 
 // fakeProducer mimics the rtsp.Producer track layout without a network
-// source: one H.264 sample track, High profile fmtp, like a Protect camera.
-// It counts Start/Stop so tests can check the stream ref is released.
+// source: per-viewer H.264 sample tracks, High profile fmtp, like a Protect
+// camera. It counts Start/Stop so tests can check the stream ref is
+// released.
 type fakeProducer struct {
 	starts atomic.Int32
 	stops  atomic.Int32
 }
 
-func (f *fakeProducer) Start(_ context.Context) ([]pion.TrackLocal, error) {
+type fakeTrack struct {
+	*pion.TrackLocalStaticSample
+	keyframes atomic.Int32
+}
+
+func (t *fakeTrack) RequestKeyframe() { t.keyframes.Add(1) }
+
+func (f *fakeProducer) Start(_ context.Context) error {
 	f.starts.Add(1)
+	return nil
+}
+
+func (f *fakeProducer) NewTrack() (streams.Track, func(), error) {
 	track, err := pion.NewTrackLocalStaticSample(
 		pion.RTPCodecCapability{
 			MimeType:    pion.MimeTypeH264,
@@ -31,9 +43,9 @@ func (f *fakeProducer) Start(_ context.Context) ([]pion.TrackLocal, error) {
 		"video", "cam-test",
 	)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return []pion.TrackLocal{track}, nil
+	return &fakeTrack{TrackLocalStaticSample: track}, func() {}, nil
 }
 
 func (f *fakeProducer) Stop() error {

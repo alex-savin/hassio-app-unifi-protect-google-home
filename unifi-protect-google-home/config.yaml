@@ -52,6 +52,7 @@ options:
     log_level: "info"
     exposed_cameras: []
     ws_event_log: "interesting"
+    stream_quality: "high"
 schema:
   unifi:
     host: str
@@ -75,4 +76,5 @@ schema:
     exposed_cameras:
       - str?
     ws_event_log: "list(off|interesting|all)?"
+    stream_quality: "list(high|medium|low)?"
 image: "ghcr.io/alex-savin/unifi-protect-google-home"

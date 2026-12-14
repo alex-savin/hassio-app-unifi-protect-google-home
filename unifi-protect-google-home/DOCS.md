@@ -43,6 +43,21 @@ post-rename re-syncs are skipped.
 | `log_level`           | enum     | no       | `debug`, `info`, `warn`, or `error` (default `info`)                         |
 | `exposed_cameras`     | list     | no       | Allow-list of camera IDs advertised to Google Home; empty = all cameras. Manageable from the ingress setup UI without a restart |
 | `ws_event_log`        | enum     | no       | Protect websocket log verbosity: `off`, `interesting` (default), or `all`    |
+| `stream_quality`      | enum     | no       | Protect channel streamed to Google: `high` (default), `medium`, or `low`. See below |
+
+#### Choosing `stream_quality`
+
+`high` streams the highest-resolution Protect channel that has RTSP enabled
+(2K or 4K on most cameras). Nest Hub (1024×600) and Nest Hub Max (1280×800)
+screens gain nothing from that, but its keyframes are several times larger,
+which makes the first picture slower to arrive and decode. `medium` (720p on
+most cameras) is the better fit for Nest displays and phones; `low` (360p)
+is for weak Wi-Fi. The setting applies to every protocol (WebRTC, HLS, MP4).
+
+RTSP must be enabled on that channel in Protect (camera → Settings →
+Advanced → RTSP). If it is not, the bridge falls back to `high`. The log
+line `registered camera … <channel> channel <width>x<height>` shows which
+channel each camera uses.
 
 ## Google Cloud / Actions Console setup
 
@@ -87,6 +102,16 @@ signed stream URLs), so it deliberately exposes no LAN-scanning routes.
   debug`.
 - **Stream times out** — Verify your reverse proxy passes through WebSocket
   upgrades and that `public_base_url` is reachable from Google's servers.
+- **Live view is slow to start** — Each WebRTC view logs its timeline:
+  `signaling: camera … offer`, `rtsp[…] connected in …`,
+  `webrtc[…] answer ready in …`, `webrtc[…] state=connected (+…)`, and
+  `webrtc[…] first RTCP from viewer (+…)`. A `ghome execute` line with no
+  `signaling:` line after it means the display never posted its offer to
+  the bridge (or it was rejected; rejections are logged too). If the
+  connected time is fine but the picture is still slow, try
+  `stream_quality: medium`. Note that `ws_event_log: interesting` logs every
+  motion event, which on a busy NVR pushes the streaming lines out of the
+  Supervisor log view quickly; `off` keeps them visible.
 - **OAuth fails** — Confirm the client ID/secret match the Actions Console
   values. The redirect URI is Google's own
   (`https://oauth-redirect.googleusercontent.com/r/<project-id>`); the

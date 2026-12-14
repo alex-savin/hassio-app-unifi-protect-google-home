@@ -97,6 +97,24 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// warmFor is how long a stream warmed by WarmStream stays up waiting for
+// the viewer's offer. Google posts the offer within a second or two of
+// fetching the stream URL; displays that fetch every camera's URL for a
+// grid but never open some of them release theirs after this.
+const warmFor = 15 * time.Second
+
+// WarmStream starts the camera's upstream in the background so that the
+// WebRTC offer Google is about to post finds it connected, with a keyframe
+// cached. No-op for unknown cameras.
+func (s *Server) WarmStream(camID string) {
+	if s.Registry == nil {
+		return
+	}
+	if st, ok := s.Registry.Get(camID); ok {
+		st.Warm(warmFor)
+	}
+}
+
 // SignalingURL builds a signed, short-lived URL Google will POST the SDP offer to.
 func (s *Server) SignalingURL(camID string) (string, error) {
 	exp := time.Now().Add(2 * time.Minute).Unix()
@@ -177,20 +195,26 @@ func (s *Server) signalHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	// Every rejection is logged: a display that asked for a stream
+	// (EXECUTE) and then shows nothing is otherwise impossible to tell
+	// apart from one that never posted its offer.
 	q := r.URL.Query()
 	camID := q.Get("cam")
 	if err := s.verifyToken(camID, q.Get("exp"), q.Get("t")); err != nil {
+		log.Printf("signaling: rejected offer for camera %q: %v", camID, err)
 		http.Error(w, "unauthorized: "+err.Error(), http.StatusUnauthorized)
 		return
 	}
 	stream, ok := s.Registry.Get(camID)
 	if !ok || (s.Allowed != nil && !s.Allowed(camID)) {
+		log.Printf("signaling: rejected offer for camera %s: no stream registered or camera not exposed", camID)
 		http.Error(w, "unknown camera", http.StatusNotFound)
 		return
 	}
 
 	var raw map[string]any
 	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+		log.Printf("signaling: rejected offer for camera %s: bad JSON: %v", camID, err)
 		http.Error(w, "bad offer", http.StatusBadRequest)
 		return
 	}
@@ -204,6 +228,7 @@ func (s *Server) signalHandler(w http.ResponseWriter, r *http.Request) {
 
 	_, answer, err := s.WebRTC.Negotiate(r.Context(), stream, wrtc.SignalingOffer{SDP: offerSDP, Type: "offer"})
 	if err != nil {
+		log.Printf("signaling: camera %s negotiate: %v", camID, err)
 		http.Error(w, "negotiate: "+err.Error(), http.StatusInternalServerError)
 		return
 	}

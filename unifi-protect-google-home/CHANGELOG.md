@@ -1,3 +1,27 @@
+## 0.6.0
+
+Faster live view on Nest displays, a fix for camera streams that could stop working until the add-on was restarted, and working aarch64 images.
+
+### Streaming
+
+- **Live view starts without waiting for the camera's next keyframe.** A viewer could only start decoding at a keyframe, and the one Protect sends when the stream opens arrived before the display's WebRTC connection was ready, so pion dropped it. The display then waited up to a full keyframe interval of black screen. The bridge now keeps the frames since the last keyframe and sends them to a new viewer the moment its connection is up (and whenever it reports a lost picture), compressed so it lands on the live edge. Each viewer has its own track, so this never disturbs viewers already watching.
+- **Lost packets are now retransmitted.** The bridge never read the viewer's RTCP feedback, so retransmission requests (NACK) and keyframe requests (PLI) from Nest displays were ignored. A packet lost on Wi-Fi, often in the large first keyframe, meant waiting for the next keyframe, and mid-stream it meant smearing or a freeze.
+- **The camera stream is opened as soon as Google asks for it.** Google requests the stream URL a moment before the display sends its WebRTC offer; the RTSP connection to Protect now starts then, instead of inside the offer. It is held for 15 s, so displays that request every camera for a grid don't keep streams open.
+- **Streams stay open 30 s after the last viewer leaves**, so reopening a camera or switching between cameras skips the reconnect.
+- **New `bridge.stream_quality` option** (`high`, `medium`, `low`; default `high`, as before). Nest Hub and Hub Max screens are 1024×600 and 1280×800; `medium` (720p) gives them much smaller keyframes, which arrive and decode faster. Falls back to `high` if RTSP isn't enabled on that channel in Protect.
+- **ICE gathering is capped at 2 s.** If the STUN server is unreachable, the bridge answers with the candidates it already has instead of making each view wait for pion's STUN timeout.
+- **Startup is visible in the log.** Each view logs RTSP connect time, the time to the first keyframe after PLAY, when the answer was ready, the connection states, and when the viewer's first RTCP arrived. Rejected WebRTC offers are now logged too; before, a bad token, an unknown camera or malformed JSON failed silently.
+
+### Reliability
+
+- **Fixed a deadlock that could leave a camera's WebRTC stream dead until the add-on restarted.** When the last viewer left while a video packet was being processed, stopping the RTSP session waited on that packet's handler, which in turn waited on the lock that stop was holding. Every later view of that camera then hung.
+
+### Build & project
+
+- **The aarch64 image actually contains an aarch64 binary.** The release workflow built both architectures on an x86 runner, and the Home Assistant builder builds for the runner's own platform, so the 0.5.0 aarch64 image was an amd64 build and could not run on Raspberry Pi, Home Assistant Green or Yellow. Releases now build each architecture on a native runner, as CI already did.
+- Updated Go dependencies: pion/webrtc 4.2.30, gortsplib 5.7.1, mediacommon 2.10.1, gohlslib 2.4.9, pion/rtp 1.10.6 and golang.org/x/*. CI now tests with the latest Go 1.27 patch, the same toolchain the image is built with; before, it tested with exactly Go 1.26.0.
+- CI: golangci-lint v2.16.0, and a govulncheck job that must pass before images are built.
+
 ## 0.5.0
 
 Security and reliability fixes from a follow-up code review, plus a migration of the RTSP client library and refreshed dependencies.

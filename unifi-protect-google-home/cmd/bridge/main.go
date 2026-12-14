@@ -145,7 +145,9 @@ func run() int {
 	}
 
 	rec := bridge.NewReconciler(uc, registry, src, hg, cfg.Bridge.AgentUserID, cfg.UniFi.VerifyTLS, cfg.Bridge.WSEventLog)
+	rec.SetStreamQuality(cfg.Bridge.StreamQuality)
 	log.Printf("protect ws: event log level = %s", rec.WSEventLog())
+	log.Printf("stream quality: %s", cfg.Bridge.StreamQuality)
 
 	if _, err := rec.Refresh(ctx); err != nil {
 		log.Printf("initial bootstrap: %v", err)

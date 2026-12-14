@@ -60,6 +60,11 @@ type Bridge struct {
 	//   - all: log every camera ws frame (legacy behavior, useful when
 	//     diagnosing a regression on new firmware).
 	WSEventLog string `json:"ws_event_log,omitempty"`
+	// StreamQuality picks the Protect channel streamed to Google: "high"
+	// (default, highest resolution with RTSP enabled), "medium" or "low".
+	// medium/low fall back to high when RTSP is not enabled on that
+	// channel in Protect.
+	StreamQuality string `json:"stream_quality,omitempty"`
 }
 
 // HomeGraphEnabled returns true unless the option is explicitly set to false.
@@ -108,6 +113,12 @@ func LoadPartial(path string) (*Config, error) {
 		// ok
 	default:
 		c.Bridge.WSEventLog = "interesting"
+	}
+	switch c.Bridge.StreamQuality {
+	case "high", "medium", "low":
+		// ok
+	default:
+		c.Bridge.StreamQuality = "high"
 	}
 	return &c, nil
 }
