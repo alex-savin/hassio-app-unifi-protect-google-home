@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/bluenviron/gohlslib/v2 v2.4.9
 	github.com/bluenviron/gortsplib/v5 v5.7.1
-	github.com/bluenviron/mediacommon/v2 v2.10.1
+	github.com/bluenviron/mediacommon/v2 v2.11.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/pion/interceptor v0.1.53
 	github.com/pion/rtcp v1.2.21
